@@ -1,67 +1,93 @@
 # Ray TypeScript
 
-Node.js 22.15.0+ · [Setup](#getting-started) · [Ecosystem][lh-hub]
+Node.js 22.15.0+ · [npm][lh-pkg] · [Ecosystem][lh-hub]
 
-A TypeScript distributed compute runtime with tasks, actors, object references, placement groups, datasets, serving, training, and tuning.
+Run functions in parallel, keep state in actors and process datasets across
+Node.js workers. Start with two local CPUs, then run the same worker modules
+on a cluster using Ray TypeScript's own protocol.
 
-[Quick start](#getting-started) · [Features](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/FEATURES.md) · [Development](#development) · [License](LICENSE)
-
-
-The implementation follows the concepts and behavior of [Ray Core](https://docs.ray.io/en/latest/core/index.html) and the [Ray libraries](https://docs.ray.io/en/latest/ray-overview/getting-started.html). The [Ray 2.61.0 source](https://github.com/ray-project/ray/tree/ray-2.61.0) is the behavioral reference. This project runs its own TypeScript cluster protocol.
+[Quick start](#getting-started) · [Features](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/FEATURES.md) · [Cluster deployment](#cluster-deployment) · [Development](#development) · [License](LICENSE)
 
 ## Getting started
 
-Use Node.js 22.15 or newer from the repository root.
+Install the package in an empty directory with Node.js 22.15 or later.
 
 ```sh
-npm ci
-npm run build
-npm run demo
-npm test
+npm install ray-typescript
 ```
 
-The demo runs tasks, an actor, a dataset, an HTTP deployment, a training job, and a tuning experiment. Its source lives in `examples/`.
+Save the worker function as `workloads.mts`.
 
-## Tasks and objects
+```ts
+export function square(value: number): number {
+  return value * value;
+}
+```
 
-From the repository root, run `npm run build:examples`. This compiles
-[the worker functions](examples/workloads.ts) into `.examples/workloads.js`.
-Save the following driver as `.examples/square.mts` and run
-`node --experimental-strip-types .examples/square.mts`. It prints `49`.
-
-The driver registers the compiled module under the name `work`. Each worker
-uses that name to find the exported function. The type-only module map checks
-module names, callable exports, arguments and resolved results in the driver.
+Save the driver as `square.mts` next to the worker.
 
 ```ts
 import { init } from "ray-typescript";
-type Workers = { work: typeof import("./workloads.js") };
 
+type Workers = { demo: typeof import("./workloads.mts") };
 const ray = await init({
   numCpus: 2,
-  modules: { work: new URL("./workloads.js", import.meta.url) },
+  modules: { demo: new URL("./workloads.mts", import.meta.url) },
 });
 
 try {
   const task = ray.tasks<Workers>();
-  const squareTask = task("work", "square");
+  const square = task("demo", "square");
   const input = ray.put(7);
-  const result = squareTask.remote(input);
-  console.log(await ray.get(result));
+  console.log(await ray.get(square.remote(input)));
 } finally {
   await ray.close();
 }
 ```
 
-For the actor, placement group, data, serving, training, and tuning examples,
-keep the same initialization and replace the body of the `try` block. Put
-additional imports at the top of the file, and keep `ray.close()` in `finally`.
+Run `node --experimental-strip-types square.mts`. It prints `49`.
+The module map checks the function name, arguments and result type.
+The worker loads the function from the registered file.
+
+## Tasks and objects
 
 A top-level object reference is resolved before the task runs. References inside arrays, maps, sets, and objects remain references. Values are snapshotted when submitted and use Node's V8 serialization format.
 
 `ray.get` accepts one reference or an array of references. Its optional `timeoutMs` limits the wait. `ray.wait` returns ready and remaining references in input order. `ray.cancel` stops a running task and cancels pending work.
 
 Tasks can use `getRuntime()` from `ray-typescript` to submit child tasks. Waiting on a child with `get`, `wait`, or `sleep` temporarily yields the task's CPU allocation.
+
+## Run the examples
+
+For the following examples, use the [sample workloads](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/examples/workloads.ts).
+They include the counter, data transformations, HTTP handler and training functions.
+
+```sh
+git clone https://github.com/Lakehouse-Typescript/ray-typescript.git
+cd ray-typescript
+npm ci
+npm run build:examples
+node .examples/demo.js
+```
+
+To run one example at a time, save this driver as `.examples/run.mts`.
+Place the example's imports at the top, replace the log statement with its
+body and run `node --experimental-strip-types .examples/run.mts`.
+
+```ts
+import { init } from "ray-typescript";
+
+const ray = await init({
+  numCpus: 2,
+  modules: { demo: new URL("./workloads.js", import.meta.url) },
+});
+
+try {
+  console.log(await ray.get(ray.task("demo", "square").remote(7)));
+} finally {
+  await ray.close();
+}
+```
 
 ## Actors
 
@@ -70,12 +96,12 @@ Actors keep state in a dedicated worker. Methods run in submission order by defa
 ```ts
 import type { Counter } from "./workloads.js";
 
-const counter = ray.actor<typeof Counter>("work", "Counter", {
+const counter = ray.actor<typeof Counter>("demo", "Counter", {
   name: "counter",
   maxRestarts: 1,
 }).remote(10);
 
-const value = await ray.get(counter.increment.remote(2));
+console.log(await ray.get(counter.increment.remote(2))); // 12
 const sameCounter = await ray.getActor<Counter>("counter");
 await sameCounter.$kill();
 ```
@@ -96,7 +122,7 @@ const group = ray.createPlacementGroup(
 
 try {
   await group.ready({ timeoutMs: 30_000 });
-  const task = ray.task("work", "square", {
+  const task = ray.task("demo", "square", {
     ...group.options(0),
     captureChildTasks: true,
   });
@@ -112,15 +138,17 @@ CPU, GPU, and custom resources are logical quantities. Fractional quantities are
 
 ## Cluster deployment
 
-Build the same workload modules on every participating node. A module manifest maps names to files relative to the manifest.
+Build the same workload modules on every participating node. The example
+manifest at `examples/modules.json` resolves paths relative to its directory.
 
 ```json
 {
-  "work": "./dist/workloads.js"
+  "demo": "../.examples/workloads.js"
 }
 ```
 
-From this repository, the included manifest uses the compiled examples.
+From the checkout, start the head with a shared token of at least 24 characters.
+Keep the head running while you start a worker in a second terminal.
 
 ```sh
 npm run build:examples
@@ -141,7 +169,26 @@ Inspect the cluster from a terminal with the shared token.
 node dist/cli.js status --address http://127.0.0.1:8265
 ```
 
-A driver connects using `RayRuntime.connect(address, token, { namespace })`. Close the runtime when the driver finishes. The programmatic `startHead` and `startWorker` APIs provide the same cluster controls.
+To submit a task to the cluster, save this as `.examples/cluster.mts` and run
+`node --experimental-strip-types .examples/cluster.mts` with the same token.
+The driver uses the module name from the manifest.
+
+```ts
+import { RayRuntime } from "ray-typescript";
+
+const token = process.env.RAY_TOKEN;
+if (!token) throw new Error("Set RAY_TOKEN to the cluster token");
+const ray = await RayRuntime.connect("http://127.0.0.1:8265", token);
+try {
+  const task = ray.tasks<{ demo: typeof import("./workloads.js") }>();
+  console.log(await ray.get(task("demo", "square").remote(7))); // 49
+} finally {
+  await ray.close();
+}
+```
+
+Stop the worker and head with Ctrl+C. To manage both from an application,
+use `startHead` and `startWorker`.
 
 For multiple machines, bind each endpoint to a reachable private address. A wildcard listener requires `--advertise-host` with the machine's reachable host name or IP. The head and workers need network access to each other's advertised endpoints. The shared token grants full cluster access. Use a trusted private network or an encrypted network tunnel. The built-in HTTP transport carries tokens and data over the network.
 
@@ -151,6 +198,7 @@ For multiple machines, bind each endpoint to a reachable private address. A wild
 
 ```ts
 import { fromItems } from "ray-typescript/data";
+import type { Row } from "./workloads.js";
 
 const data = fromItems(ray, [
   { group: "a", value: 1 },
@@ -158,10 +206,11 @@ const data = fromItems(ray, [
 ], { parallelism: 2 });
 
 const rows = await data
-  .map("work", "double")
-  .filter("work", "positive")
+  .map<Row>("demo", "double")
+  .filter("demo", "positive")
   .repartition(2)
   .takeAll();
+console.log(rows.map(row => row.value)); // [2, 4]
 ```
 
 Datasets support `map`, `filter`, `flatMap`, `mapBatches`, `limit`, `repartition`, `union`, `sort`, and `aggregateBy`. Actions include `count`, `take`, `takeAll`, `iterBatches`, and `materialize`. JSON Lines, CSV, and Parquet readers are available. JSON Lines and Parquet writers produce one file per block.
@@ -175,14 +224,15 @@ import { Serve } from "ray-typescript/serve";
 
 const serve = new Serve(ray);
 try {
-  const handle = await serve.deploy("greet", {
-    module: "work",
+  await serve.deploy("greet", {
+    module: "demo",
     exportName: "greet",
     kind: "function",
     replicas: 2,
   });
   const address = await serve.listen();
-  console.log(address);
+  const response = await fetch(`${address}/greet`);
+  console.log(await response.json()); // { message: "Hello from Ray", path: "/greet" }
 } finally {
   await serve.close();
 }
@@ -199,9 +249,9 @@ const result = await new Trainer(ray, {
   scaling: { numWorkers: 2, resourcesPerWorker: { numCpus: 1 } },
   maxFailures: 1,
   checkpointPath: "./run.bin",
-}).fit("work", "train", { steps: 10 });
+}).fit("demo", "train", { steps: 10 });
 
-console.log(result.reports, result.checkpoint);
+console.log(result.checkpoint); // { step: 10 }
 ```
 
 A training function receives its configuration and a `TrainingContext` with `worldRank`, `worldSize`, the current attempt, the latest checkpoint, and `report`. Reports synchronize workers at each step. Rank zero can save a checkpoint that is restored on retry. The checkpoint path must be shared by the driver and the reporting worker.
@@ -217,11 +267,11 @@ const results = await new Tuner(ray, {
   metric: "loss",
   mode: "min",
   maxConcurrent: 2,
-}).fit("work", "objective", {
+}).fit("demo", "objective", {
   rate: gridSearch(0.1, 0.2, 0.3),
 });
 
-console.log(results.getBestResult().config);
+console.log(results.getBestResult().config); // { rate: 0.2 }
 ```
 
 Search domains include `choice`, `gridSearch`, `uniform`, `logUniform`, and `randInt`. A trainable can return a metric or report intermediate metrics and checkpoints through `TrialContext`. The scheduler supports FIFO and asynchronous successive halving through the `scheduler` options.
@@ -230,7 +280,10 @@ Search domains include `choice`, `gridSearch`, `uniform`, `logUniform`, and `ran
 
 The head coordinates scheduling and owns the object store. Objects spill to temporary local storage after the configured memory limit. Object data and task history are retained for the lifetime of the head. Cluster state lives in the head process and a new head starts a new cluster. Worker modules are explicitly registered and should be deployed at the same version on every node.
 
-The current protocol uses HTTP and V8 serialization. A bridge to upstream Python and C++ Ray clusters, durable head recovery, automatic cloud scaling, and a graphical dashboard are planned in the [roadmap](ROADMAP.md).
+Ray TypeScript uses HTTP and V8 serialization between its own nodes.
+The [Ray Core concepts](https://docs.ray.io/en/latest/core/index.html) explain
+the programming model. Use the [feature guide](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/FEATURES.md)
+for the capabilities of this runtime.
 
 ## Stop waiting or stop a task
 
@@ -248,10 +301,11 @@ waits. Remote work may already have produced side effects before cancellation.
 Build and check the package from a local checkout.
 
 ```sh
-npm install
-npm run build
+npm ci
 npm run typecheck
+npm run demo
 npm test
 ```
 
+[lh-pkg]: https://www.npmjs.com/package/ray-typescript
 [lh-hub]: https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs

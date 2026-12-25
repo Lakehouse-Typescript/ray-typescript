@@ -15,4 +15,4 @@
 - Process datasets across workers and expose deployments through HTTP.
 - Train across workers and tune configurations with trials.
 
-[Tasks and objects](README.md#tasks-and-objects) · [Actors](README.md#actors) · [Placement groups](README.md#placement-groups) · [Train](README.md#train) · [Tune](README.md#tune)
+[Quick start](README.md#getting-started) · [Tasks and objects](README.md#tasks-and-objects) · [Actors](README.md#actors) · [Placement groups](README.md#placement-groups) · [Cluster deployment](README.md#cluster-deployment) · [Data](README.md#data) · [Serve](README.md#serve) · [Train](README.md#train) · [Tune](README.md#tune)
