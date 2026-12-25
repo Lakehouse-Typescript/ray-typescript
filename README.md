@@ -30,11 +30,12 @@ Save the following driver as `.examples/square.mts` and run
 `node --experimental-strip-types .examples/square.mts`. It prints `49`.
 
 The driver registers the compiled module under the name `work`. Each worker
-uses that name to find the exported function.
+uses that name to find the exported function. The type-only module map checks
+module names, callable exports, arguments and resolved results in the driver.
 
 ```ts
 import { init } from "ray-typescript";
-import type { square } from "./workloads.js";
+type Workers = { work: typeof import("./workloads.js") };
 
 const ray = await init({
   numCpus: 2,
@@ -42,7 +43,8 @@ const ray = await init({
 });
 
 try {
-  const squareTask = ray.task<typeof square>("work", "square");
+  const task = ray.tasks<Workers>();
+  const squareTask = task("work", "square");
   const input = ray.put(7);
   const result = squareTask.remote(input);
   console.log(await ray.get(result));

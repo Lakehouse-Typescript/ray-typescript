@@ -193,6 +193,14 @@ export class RayRuntime {
     return { ...options, placementGroupId: this.inheritedPlacement, captureChildTasks: true };
   }
 
+  /** Bind a map of worker modules once and infer each task from its exported function. */
+  tasks<Modules extends object>() {
+    return <Name extends keyof Modules & string, Key extends MethodKeys<Modules[Name]>>(
+      module: Name, exportName: Key, options: TaskOptions = {},
+    ): RemoteTask<Method<Modules[Name], Key>> =>
+      this.task<Method<Modules[Name], Key>>(module, exportName, options);
+  }
+
   task<F extends AnyFunction = AnyFunction>(module: string, exportName: string, options: TaskOptions = {}): RemoteTask<F> {
     options = this.inheritPlacement(options);
     validateTaskOptions(options);

@@ -15,8 +15,9 @@ async function withRuntime(options, fn) {
 
 test("tasks execute in workers and resolve object dependencies", async () => {
   await withRuntime({}, async (ray) => {
-    const square = ray.task("work", "square");
-    const add = ray.task("work", "add");
+    const task = ray.tasks();
+    const square = task("work", "square");
+    const add = task("work", "add");
     const value = ray.put(7);
     const first = square.remote(value);
     const second = add.remote(first, 2);
