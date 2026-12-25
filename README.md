@@ -82,6 +82,8 @@ await sameCounter.$kill();
 
 Named actors are scoped by namespace. Owned actors live for their creating session. Set `lifetime: "detached"` to keep a named actor available after its creating session closes. A restarted actor runs its constructor again. Use checkpoints in application state when restoration is needed.
 
+Use `nodeId` to pin a task or actor to one node. Work can wait for a node to register for the first time. When the head detects that a registered node was lost, pinned tasks fail with `NODE_LOST` and pinned actor calls fail with `ACTOR_DIED`, even with unlimited retries. A replacement with the same ID accepts fresh work. Set `softNodeAffinity: true` to allow placement on another eligible node.
+
 ## Placement groups
 
 Placement groups reserve bundles atomically across available nodes. Strategies include `PACK`, `SPREAD`, `STRICT_PACK`, and `STRICT_SPREAD`.

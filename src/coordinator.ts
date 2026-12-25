@@ -336,6 +336,8 @@ export class Coordinator {
       options: request.options, controller: new AbortController(),
     };
     this.tasks.set(task.id, task);
+    const lost = this.lostAffinity(request.options);
+    if (lost) return this.failTask(task, lost);
     void this.prepare(task);
   }
 
@@ -371,6 +373,8 @@ export class Coordinator {
     };
     this.actors.set(actor.id, actor);
     if (key) this.names.set(key, actor.id);
+    const lost = this.lostAffinity(request.options);
+    if (lost) return this.endActor(actor, new ActorDiedError(lost.message, { cause: lost }));
     void this.resolveArgs(request.args, actor.controller.signal).then((args) => {
       if (actor.state === "DEAD") return;
       actor.resolvedArgs = args;
@@ -521,6 +525,13 @@ export class Coordinator {
     this.schedule();
   }
 
+  private lostAffinity(options: TaskSubmission["options"]): NodeLostError | undefined {
+    if (options.nodeId && !options.softNodeAffinity && this.nodes.get(options.nodeId)?.alive === false) {
+      return new NodeLostError(`Node ${options.nodeId} was lost`);
+    }
+    return undefined;
+  }
+
   private loseNode(node: ClusterNode): void {
     if (!node.alive) return;
     node.alive = false;
@@ -537,9 +548,16 @@ export class Coordinator {
       if (changed) group.state = "RESCHEDULING";
     }
     if (node.local) this.notifyGroups();
+    const lost = new NodeLostError(`Node ${node.id} was lost`);
+    for (const task of this.tasks.values()) {
+      if (task.options?.nodeId === node.id && !task.options.softNodeAffinity) this.failTask(task, lost);
+    }
     for (const actor of this.actors.values()) {
-      if (actor.node === node && actor.state !== "DEAD") {
-        this.actorLost(actor, new NodeLostError(`Node ${node.id} was lost`));
+      const options = actor.request.options;
+      if (options.nodeId === node.id && !options.softNodeAffinity) {
+        this.endActor(actor, new ActorDiedError(lost.message, { cause: lost }));
+      } else if (actor.node === node && actor.state !== "DEAD") {
+        this.actorLost(actor, lost);
       }
     }
     this.schedule();

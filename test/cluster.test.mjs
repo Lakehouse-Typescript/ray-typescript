@@ -114,3 +114,53 @@ test("separate nodes execute work and recover after a node is lost", async () =>
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("hard affinity fails running and queued work on loss, including actor calls, without blocking a replacement", { timeout: 30000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), "ray-affinity-"));
+  const manifest = join(directory, "modules.json");
+  await writeFile(manifest, JSON.stringify({ work: workload }));
+  const head = await startHead({ includeLocalNode: false, nodeTimeoutMs: 1500 });
+  const ray = head.runtime;
+  const pinned = { nodeId: "pinned" };
+  let first, spare, replacement;
+  try {
+    const early = ray.task("work", "square", pinned).remote(3);
+    await eventually(async () => (await ray.state()).tasks.some(t => t.id === early.id && t.state === "PENDING"));
+    first = await startProcess(head, manifest, "pinned");
+    assert.equal(await ray.get(early), 9);
+    spare = await startProcess(head, manifest, "spare");
+    const actor = ray.actor("work", "Counter", { ...pinned, name: "counter", maxRestarts: -1 }).remote(4);
+    assert.equal(await ray.get(actor.read.remote()), 4);
+    const active = ray.task("work", "delay", { ...pinned, maxRetries: -1 }).remote(60000, 1);
+    await eventually(async () => (await ray.state()).tasks.some(t => t.id === active.id && t.state === "RUNNING"));
+    const queued = ray.task("work", "square", pinned).remote(2);
+    const dependent = ray.task("work", "square").remote(queued);
+    const pendingActor = ray.actor("work", "Counter", { ...pinned, numCpus: 1 }).remote(5);
+    const call = pendingActor.read.remote();
+    const soft = ray.task("work", "identity", { ...pinned, softNodeAffinity: true }).remote();
+    assert.equal((await ray.get(soft)).context.nodeId, "spare");
+    await stop(first, "SIGKILL");
+    await eventually(async () => (await ray.state()).nodes.some(n => n.id === "pinned" && !n.alive));
+    for (const ref of [active, queued, dependent, ray.task("work", "square", pinned).remote(3)]) {
+      await assert.rejects(ray.get(ref, { timeoutMs: 2000 }), { code: "NODE_LOST" });
+    }
+    const late = ray.actor("work", "Counter", { ...pinned, name: "counter" }).remote(8);
+    for (const ref of [call, actor.read.remote(), late.read.remote()]) {
+      await assert.rejects(ray.get(ref, { timeoutMs: 2000 }), { code: "ACTOR_DIED" });
+    }
+    await assert.rejects(ray.getActor("counter"), { code: "OBJECT_NOT_FOUND" });
+    replacement = await startProcess(head, manifest, "pinned");
+    assert.equal(await ray.get(ray.task("work", "square", pinned).remote(7)), 49);
+    assert.equal(await ray.get(early), 9);
+    const recovered = ray.actor("work", "Counter", { ...pinned, name: "counter" }).remote(11);
+    assert.equal(await ray.get(recovered.read.remote()), 11);
+    const state = await ray.state();
+    assert.equal(state.tasks.find(t => t.id === active.id).attempt, 1);
+    assert.equal(state.tasks.find(t => t.id === queued.id).attempt, 0);
+    assert.equal(state.tasks.find(t => t.id === queued.id).state, "FAILED");
+  } finally {
+    await Promise.all([stop(first), stop(spare), stop(replacement)]);
+    await head.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
