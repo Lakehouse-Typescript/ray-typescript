@@ -4,7 +4,7 @@ Node.js 22.15.0+ · [Setup](#getting-started) · [Ecosystem][lh-hub]
 
 A TypeScript distributed compute runtime with tasks, actors, object references, placement groups, datasets, serving, training, and tuning.
 
-[Quick start](#getting-started) · [Development](#development) · [License](LICENSE)
+[Quick start](#getting-started) · [Features](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/FEATURES.md) · [Development](#development) · [License](LICENSE)
 
 
 The implementation follows the concepts and behavior of [Ray Core](https://docs.ray.io/en/latest/core/index.html) and the [Ray libraries](https://docs.ray.io/en/latest/ray-overview/getting-started.html). The [Ray 2.61.0 source](https://github.com/ray-project/ray/tree/ray-2.61.0) is the behavioral reference. This project runs its own TypeScript cluster protocol.
