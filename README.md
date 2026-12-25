@@ -228,6 +228,17 @@ The head coordinates scheduling and owns the object store. Objects spill to temp
 
 The current protocol uses HTTP and V8 serialization. A bridge to upstream Python and C++ Ray clusters, durable head recovery, automatic cloud scaling, and a graphical dashboard are planned in the [roadmap](ROADMAP.md).
 
+## Stop waiting or stop a task
+
+`await ray.get(ref, { timeoutMs: 500 })` limits the result wait. After a
+`GetTimeoutError` the reference stays usable. Call `get` again to collect a
+late result, or `await ray.cancel(ref)` to request task cancellation.
+
+`await ray.wait([ref], { timeoutMs: 500 })` returns `ready` and `remaining`
+when the wait ends. This is useful for polling several tasks. The head's
+`maxObjectMemoryBytes` sets an object-store budget independently of these
+waits. Remote work may already have produced side effects before cancellation.
+
 ## Development
 
 Build and check the package from a local checkout.
