@@ -2,6 +2,20 @@
   "name": "ray-typescript",
   "version": "0.1.0",
   "description": "A TypeScript distributed compute runtime with data, serving, training and tuning.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Lakehouse-Typescript/ray-typescript.git"
+  },
+  "homepage": "https://github.com/Lakehouse-Typescript/ray-typescript#readme",
+  "bugs": {
+    "url": "https://github.com/Lakehouse-Typescript/ray-typescript/issues"
+  },
+  "keywords": [
+    "ray",
+    "distributed-computing",
+    "tasks",
+    "typescript"
+  ],
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
@@ -13,6 +27,7 @@
   },
   "files": [
     "dist/",
+    "!dist/**/*.map",
     "README.md",
     "ROADMAP.md",
     "LICENSE"
@@ -49,7 +64,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test test/*.test.mjs",
-    "prepack": "npm run build",
+    "prepack": "npm run build -- --sourceMap false",
     "build:examples": "npm run build && tsc -p tsconfig.examples.json",
     "demo": "npm run build:examples && node .examples/demo.js"
   },

@@ -1,5 +1,7 @@
 # Ray TypeScript
 
+Node.js 22.15.0+ · [Setup](#getting-started) · [Ecosystem][lh-hub]
+
 A TypeScript distributed compute runtime with tasks, actors, object references, placement groups, datasets, serving, training, and tuning.
 
 [Quick start](#getting-started) · [Development](#development) · [License](LICENSE)
@@ -9,7 +11,7 @@ The implementation follows the concepts and behavior of [Ray Core](https://docs.
 
 ## Getting started
 
-Use Node.js 22.15 or newer.
+Use Node.js 22.15 or newer from the repository root.
 
 ```sh
 npm ci
@@ -22,7 +24,13 @@ The demo runs tasks, an actor, a dataset, an HTTP deployment, a training job, an
 
 ## Tasks and objects
 
-Register a compiled module on each node that will execute its exports. Module names form the stable interface between drivers and nodes.
+From the repository root, run `npm run build:examples`. This compiles
+[the worker functions](examples/workloads.ts) into `.examples/workloads.js`.
+Save the following driver as `.examples/square.mts` and run
+`node --experimental-strip-types .examples/square.mts`. It prints `49`.
+
+The driver registers the compiled module under the name `work`. Each worker
+uses that name to find the exported function.
 
 ```ts
 import { init } from "ray-typescript";
@@ -42,6 +50,10 @@ try {
   await ray.close();
 }
 ```
+
+For the actor, placement group, data, serving, training, and tuning examples,
+keep the same initialization and replace the body of the `try` block. Put
+additional imports at the top of the file, and keep `ray.close()` in `finally`.
 
 A top-level object reference is resolved before the task runs. References inside arrays, maps, sets, and objects remain references. Values are snapshotted when submitted and use Node's V8 serialization format.
 
@@ -182,7 +194,7 @@ import { Trainer } from "ray-typescript/train";
 const result = await new Trainer(ray, {
   scaling: { numWorkers: 2, resourcesPerWorker: { numCpus: 1 } },
   maxFailures: 1,
-  checkpointPath: "/shared/checkpoints/run.bin",
+  checkpointPath: "./run.bin",
 }).fit("work", "train", { steps: 10 });
 
 console.log(result.reports, result.checkpoint);
@@ -226,3 +238,5 @@ npm run build
 npm run typecheck
 npm test
 ```
+
+[lh-hub]: https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs
