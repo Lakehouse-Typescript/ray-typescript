@@ -23,7 +23,9 @@
     "node": ">=22.15.0"
   },
   "bin": {
-    "ray-ts": "./dist/cli.js"
+    "ray": "./dist/cli.js",
+    "ray-ts": "./dist/cli.js",
+    "ray-typescript": "./dist/cli.js"
   },
   "files": [
     "dist/",

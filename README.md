@@ -10,6 +10,8 @@ on a cluster using Ray TypeScript's own protocol.
 
 ## Getting started
 
+The installed command is `ray`. Its aliases are `ray-ts` and `ray-typescript`.
+
 Install the package in an empty directory with Node.js 22.15 or later.
 
 ```sh

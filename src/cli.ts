@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { startHead, startWorker } from "./cluster.js";
@@ -7,18 +8,27 @@ import { InvalidArgumentError } from "./errors.js";
 import type { ModuleMap } from "./execution-node.js";
 import type { Resources } from "./protocol.js";
 
-const help = `Usage
-  ray-ts head [--host HOST] [--port PORT] [--advertise-host HOST]
+const invokedName = process.argv[1]?.split(/[\\/]/).pop();
+const cliName = invokedName === "ray-ts" || invokedName === "ray-typescript"
+  ? invokedName
+  : "ray";
+
+const help = `Usage:
+  ${cliName} head [--host HOST] [--port PORT] [--advertise-host HOST]
               [--modules FILE] [--node-id ID] [--num-cpus N] [--num-gpus N]
               [--resources JSON] [--no-local-node] [--node-timeout-ms N]
               [--max-task-history N]
-  ray-ts worker --head-address URL [--host HOST] [--port PORT]
+  ${cliName} worker --head-address URL [--host HOST] [--port PORT]
                 [--advertise-host HOST] [--modules FILE] [--node-id ID]
                 [--num-cpus N] [--num-gpus N] [--resources JSON]
-  ray-ts status --address URL
+  ${cliName} status --address URL
 
 Set RAY_TOKEN to the shared cluster token. Module files are listed in a JSON
-object mapping module names to paths relative to the manifest.`;
+object mapping module names to paths relative to the manifest.
+
+Options:
+  -h, --help  Show this help
+  --version   Print the version`;
 
 type Flags = Record<string, string | true>;
 
@@ -94,8 +104,20 @@ function waitForStop(close: () => Promise<void>): void {
 }
 
 async function main(): Promise<void> {
+  if (process.argv.length === 3 && process.argv[2] === "--version") {
+    const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
+    console.log(version);
+    return;
+  }
   const [command, ...args] = process.argv.slice(2);
-  if (!command || command === "--help" || command === "help") {
+  if (!command || command === "--help" || command === "-h" || command === "help") {
+    console.log(help);
+    return;
+  }
+  if (command !== "head" && command !== "worker" && command !== "status") {
+    throw new InvalidArgumentError(`Unknown command ${command}. Run ${cliName} --help for usage.`);
+  }
+  if (args.length === 1 && args[0] === "-h") {
     console.log(help);
     return;
   }
@@ -111,7 +133,6 @@ async function main(): Promise<void> {
     finally { await runtime.close(); }
     return;
   }
-  if (command !== "head" && command !== "worker") throw new InvalidArgumentError(`Unknown command ${command}`);
   const host = stringFlag(flags, "host");
   const port = numberFlag(flags, "port");
   if (port !== undefined && (!Number.isInteger(port) || port > 65535)) throw new InvalidArgumentError("Invalid port");
