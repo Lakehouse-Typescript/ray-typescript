@@ -107,3 +107,20 @@ export class ConcurrentCounter {
     return { before, after, active };
   }
 }
+
+export async function concurrentGets(values) {
+  const { getRuntime } = await import("../../dist/index.js");
+  const ray = getRuntime();
+  const delay = ray.task("work", "delay");
+  const refs = values.map(value => delay.remote(5, value));
+  return Promise.all(refs.map(ref => ray.get(ref)));
+}
+
+export async function raceChildren() {
+  const { getRuntime } = await import("../../dist/index.js");
+  const ray = getRuntime();
+  const blocked = ray.task("work", "square", { numCpus: 2 }).remote(5);
+  const fast = ray.task("work", "square").remote(6);
+  try { return await Promise.race([ray.get(blocked), ray.get(fast)]); }
+  finally { await ray.cancel(blocked); }
+}

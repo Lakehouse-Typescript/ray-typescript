@@ -191,3 +191,71 @@ test("different placement needs interleave in order and blocked queues do not pr
   assert.deepEqual((await dispatch("cluster.state", {})).objects,
     { ready: 6, pending: 4, failed: 0, memoryBytes: 6, spilledBytes: 0 });
 });
+
+test("overlapping child gets share a single CPU, including inside a placement group", async (t) => {
+  const ray = await init({ modules, numCpus: 1 });
+  t.after(() => ray.close());
+  const values = [7, 3, 1, 5, 2];
+  const parent = ray.task("work", "concurrentGets");
+  assert.deepEqual(await ray.get(parent.remote(values), { timeoutMs: 8000 }), values);
+  assert.equal((await ray.state()).nodes[0].available.CPU, 1);
+  const group = await ray.createPlacementGroup([{ CPU: 1 }]).ready();
+  const inside = parent.withOptions({ ...group.options(0), captureChildTasks: true });
+  assert.deepEqual(await ray.get(inside.remote(values), { timeoutMs: 8000 }), values);
+  assert.equal((await ray.state()).nodes[0].available.CPU, 0);
+  const next = ray.task("work", "square", group.options(0)).remote(4);
+  assert.equal(await ray.get(next, { timeoutMs: 3000 }), 16);
+  await group.remove();
+  assert.equal((await ray.state()).nodes[0].available.CPU, 1);
+});
+
+test("a Promise.race winner returns while another child is blocked", async (t) => {
+  const ray = await init({ modules, numCpus: 1, maxTaskHistory: 0 });
+  t.after(() => ray.close());
+  const race = ray.task("work", "raceChildren").remote();
+  assert.equal(await ray.get(race, { timeoutMs: 5000 }), 36);
+  const state = await ray.state();
+  assert.equal(state.nodes[0].available.CPU, 1);
+  assert.equal(state.tasks.length, 0);
+});
+
+test("a new wait can overlap CPU reacquisition and cancelling a parent removes the resume", async (t) => {
+  const head = new Coordinator({ token: "test" });
+  const gates = { parent: Promise.withResolvers(), blocker: Promise.withResolvers() };
+  const ok = { ok: true, value: "YQ==" };
+  t.after(async () => {
+    for (const gate of Object.values(gates)) gate.resolve(ok);
+    await head.close();
+  });
+  head.addLocalNode("local", {
+    task: ({ context }) => gates[context.taskId].promise,
+    cancel: async () => { gates.parent.resolve(ok); },
+  }, { CPU: 1, GPU: 0 }, ["work"]);
+  const dispatch = head.dispatch;
+  await dispatch("session.open", { id: "s", namespace: "test" });
+  const submit = id => dispatch("task.submit", {
+    sessionId: "s", id, options: {}, args: [], definition: { module: "work", exportName: "f" },
+  });
+  await submit("parent");
+  head.store.create("first");
+  head.store.create("second");
+  const first = dispatch("object.get", { callerTaskId: "parent", id: "first" });
+  await submit("blocker");
+  head.store.complete("first", ok.value);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(head.resumes.size, 1);
+  const second = dispatch("object.wait", { callerTaskId: "parent", ids: ["second"], numReturns: 1 });
+  const cancelled = assert.rejects(second, TaskCancelledError);
+  assert.equal(head.resumes.size, 0);
+  assert.equal(await first, ok.value);
+  head.store.complete("second", ok.value);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(head.resumes.size, 1);
+  await dispatch("task.cancel", { id: "parent" });
+  await cancelled;
+  assert.equal(head.resumes.size, 0);
+  assert.equal((await dispatch("cluster.state", {})).nodes[0].available.CPU, 0);
+  gates.blocker.resolve(ok);
+  await dispatch("object.get", { id: "blocker" });
+  assert.equal((await dispatch("cluster.state", {})).nodes[0].available.CPU, 1);
+});

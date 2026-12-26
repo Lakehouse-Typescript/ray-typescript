@@ -62,7 +62,12 @@ order. Set `numReturns` to wait for more than one result. Failed tasks count
 as ready. Call `ray.get` on a ready reference to read its value or catch its
 error. Use `ray.cancel` to stop a running task or cancel pending work.
 
-Tasks can use `getRuntime()` from `ray-typescript` to submit child tasks. Waiting on a child with `get`, `wait`, or `sleep` temporarily yields the task's CPU allocation.
+Tasks can use `getRuntime()` from `ray-typescript` to submit child tasks.
+Blocking `get`, `wait` and `sleep` calls temporarily yield the parent's CPU.
+Overlapping waits share that allocation. Each result can return as it arrives,
+and the last blocking wait reacquires the CPU. This lets `Promise.all` run
+several children on one CPU. With `Promise.race`, outstanding waits still
+share the yielded CPU until they finish or the parent exits.
 
 ## Run the examples
 

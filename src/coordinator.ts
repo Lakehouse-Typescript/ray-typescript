@@ -42,8 +42,7 @@ interface Job extends TaskState {
   node?: ClusterNode;
   reservation?: Resources;
   ledger?: Resources;
-  yieldedCpu?: number;
-  resume?: Promise<void>;
+  yielded?: { cpu: number; waits: number };
 }
 
 interface Actor extends ActorState {
@@ -137,8 +136,8 @@ export class Coordinator {
   private readonly groups = new Map<string, PlacementGroup>();
   private readonly groupNames = new Map<string, string>();
   private readonly groupListeners = new Set<() => void>();
-  private readonly resumes = new Set<{
-    task: Job; node: ClusterNode; cpu: number; resolve: () => void; reject: (error: Error) => void;
+  private readonly resumes = new Map<Job, {
+    node: ClusterNode; cpu: number; resolve: () => void; reject: (error: Error) => void;
   }>();
   private readonly timer: NodeJS.Timeout;
   private readonly localOnly: boolean;
@@ -300,31 +299,51 @@ export class Coordinator {
       return operation(undefined);
     }
     const cpu = task.reservation.CPU ?? 0;
-    if (cpu > 0 && task.yieldedCpu === undefined) {
-      task.yieldedCpu = cpu;
+    if (cpu > 0) {
+      task.yielded = { cpu, waits: 0 };
       task.reservation.CPU = 0;
       if (task.node.alive) adjust(task.ledger ?? task.node.available, { CPU: cpu }, 1);
       this.schedule();
     }
+    const yielded = task.yielded;
+    if (!yielded) return operation(task.controller.signal);
+    // Concurrent gets share one CPU reservation. A previous wait may already
+    // be queued to reacquire it when another wait arrives from the worker.
+    yielded.waits++;
+    const previous = this.resumes.get(task);
+    if (previous) {
+      this.resumes.delete(task);
+      previous.resolve();
+    }
     try {
       return await operation(task.controller.signal);
     } finally {
-      if (task.yieldedCpu !== undefined) await this.resumeTask(task);
+      // Return early completions immediately (e.g. Promise.race). Reclaiming
+      // the CPU before the last wait can strand the remaining children.
+      if (--yielded.waits === 0 && task.yielded === yielded) {
+        await this.resumeTask(task, yielded.cpu);
+      }
     }
   }
 
-  private resumeTask(task: Job): Promise<void> {
-    if (task.resume) return task.resume;
+  private resumeTask(task: Job, cpu: number): Promise<void> {
     const node = task.node;
-    const cpu = task.yieldedCpu;
-    if (!node || cpu === undefined || !node.alive || task.state !== "RUNNING") {
+    if (!node || !node.alive || task.state !== "RUNNING") {
       return Promise.reject(new TaskCancelledError("Calling task is no longer running"));
     }
-    task.resume = new Promise<void>((resolve, reject) => {
-      this.resumes.add({ task, node, cpu, resolve, reject });
+    return new Promise<void>((resolve, reject) => {
+      this.resumes.set(task, { node, cpu, resolve, reject });
+      this.schedule();
     });
-    this.schedule();
-    return task.resume;
+  }
+
+  private stopWaiting(task: Job): void {
+    delete task.yielded;
+    const resume = this.resumes.get(task);
+    if (resume) {
+      this.resumes.delete(task);
+      resume.reject(new TaskCancelledError("Calling task is no longer running"));
+    }
   }
 
   private checkSession(id: string): string {
@@ -597,19 +616,17 @@ export class Coordinator {
     queueMicrotask(() => {
       this.scheduled = false;
       if (this.closed) return;
-      for (const resume of this.resumes) {
-        const { task, node, cpu } = resume;
+      for (const [task, resume] of this.resumes) {
+        const { node, cpu } = resume;
         if (!node.alive || task.state !== "RUNNING" || task.node !== node) {
-          this.resumes.delete(resume);
-          delete task.resume;
-          delete task.yieldedCpu;
+          this.resumes.delete(task);
+          delete task.yielded;
           resume.reject(new NodeLostError("Calling task is no longer running"));
         } else if (fits(task.ledger ?? node.available, { CPU: cpu })) {
-          this.resumes.delete(resume);
+          this.resumes.delete(task);
           adjust(task.ledger ?? node.available, { CPU: cpu }, -1);
           task.reservation!.CPU = cpu;
-          delete task.resume;
-          delete task.yieldedCpu;
+          delete task.yielded;
           resume.resolve();
         }
       }
@@ -761,8 +778,8 @@ export class Coordinator {
       delete task.reservation;
       delete task.ledger;
       delete task.node;
-      delete task.yieldedCpu;
       if (task.state === "PENDING") {
+        this.stopWaiting(task);
         delete task.nodeId;
         task.controller = new AbortController();
         this.pendingTasks.add(task, task.definition!.module, task.options!);
@@ -778,6 +795,7 @@ export class Coordinator {
   private finishTask(task: Job, state: "SUCCEEDED" | "FAILED" | "CANCELLED"): void {
     const queued = task.state !== "RUNNING";
     task.state = state;
+    if (task.yielded) this.stopWaiting(task);
     this.tasks.delete(task.id);
     this.pendingTasks.delete(task);
     this.history.finish(task);
