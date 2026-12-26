@@ -54,11 +54,16 @@ function listenOptions(host: string, token: string | undefined, advertiseHost: s
 }
 
 export async function startHead(options: HeadOptions = {}): Promise<RayHead> {
+  return openHead(options, false);
+}
+
+async function openHead(options: HeadOptions, localOnly: boolean): Promise<RayHead> {
   const host = options.host ?? "127.0.0.1";
   listenOptions(host, options.token, options.advertiseHost);
   const token = options.token ?? randomBytes(32).toString("base64url");
   if (!token) throw new InvalidArgumentError("Token must be nonempty");
   const coordinator = new Coordinator({
+    localOnly,
     token,
     ...(options.maxObjectMemoryBytes !== undefined ? { maxObjectMemoryBytes: options.maxObjectMemoryBytes } : {}),
     ...(options.nodeTimeoutMs !== undefined ? { nodeTimeoutMs: options.nodeTimeoutMs } : {}),
@@ -88,7 +93,10 @@ export async function startHead(options: HeadOptions = {}): Promise<RayHead> {
 }
 
 export async function init(options: HeadOptions = {}): Promise<RayRuntime> {
-  return (await startHead(options)).runtime;
+  // With no shared token, init returns only the local runtime. A published
+  // head can still accept workers advertising new modules after submission.
+  const localOnly = options.token === undefined && options.includeLocalNode !== false;
+  return (await openHead(options, localOnly)).runtime;
 }
 
 export async function startWorker(options: WorkerOptions): Promise<RayWorker> {

@@ -183,3 +183,10 @@ test("concurrent actor calls retain their own runtime context", async () => {
     assert.equal(second.active, 2);
   });
 });
+
+test("a missing local module fails without waiting for a worker", { timeout: 5000 }, async () => {
+  await withRuntime({}, async (ray) => {
+    await assert.rejects(ray.get(ray.task("missing", "square").remote(3)), /Unknown local module: missing/);
+    assert.equal(await ray.get(ray.task("work", "square").remote(3)), 9);
+  });
+});

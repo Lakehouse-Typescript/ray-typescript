@@ -113,6 +113,7 @@ function executionError(result: Extract<ExecutionResult, { ok: false }>): Error 
 }
 
 export interface CoordinatorOptions {
+  localOnly?: boolean;
   token: string;
   maxObjectMemoryBytes?: number;
   nodeTimeoutMs?: number;
@@ -133,6 +134,7 @@ export class Coordinator {
     task: Job; node: ClusterNode; cpu: number; resolve: () => void; reject: (error: Error) => void;
   }>();
   private readonly timer: NodeJS.Timeout;
+  private readonly localOnly: boolean;
   private readonly nodeTimeoutMs: number;
   private readonly token: string;
   private scheduled = false;
@@ -140,6 +142,7 @@ export class Coordinator {
   private round = 0;
 
   constructor(options: CoordinatorOptions) {
+    this.localOnly = options.localOnly === true;
     this.token = options.token;
     this.store = new ObjectStore(options.maxObjectMemoryBytes);
     this.nodeTimeoutMs = options.nodeTimeoutMs ?? 15_000;
@@ -322,9 +325,16 @@ export class Coordinator {
     return namespace;
   }
 
+  private checkModule(module: string): void {
+    if (this.localOnly && ![...this.nodes.values()].some(node => node.modules.includes(module))) {
+      throw new InvalidArgumentError("Unknown local module: " + module);
+    }
+  }
+
   private submitTask(request: TaskSubmission): void {
     this.checkSession(request.sessionId);
     validateDefinition(request.definition);
+    this.checkModule(request.definition.module);
     validateArgs(request.args);
     validateTaskOptions(request.options);
     this.checkGroupOptions(request.options, requiredResources(request.options, 1));
@@ -363,6 +373,7 @@ export class Coordinator {
     const namespace = request.options.namespace ?? this.checkSession(request.sessionId);
     this.checkSession(request.sessionId);
     validateDefinition(request.definition);
+    this.checkModule(request.definition.module);
     validateArgs(request.args);
     validateActorOptions(request.options);
     this.checkGroupOptions(request.options, requiredResources(request.options, 1));
