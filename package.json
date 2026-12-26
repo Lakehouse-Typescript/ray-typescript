@@ -1,7 +1,7 @@
 {
   "name": "ray-typescript",
   "version": "0.1.0",
-  "description": "A TypeScript distributed compute runtime with data, serving, training and tuning.",
+  "description": "Run parallel tasks, stateful actors, and distributed data processing across Node.js workers in TypeScript.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Lakehouse-Typescript/ray-typescript.git"

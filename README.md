@@ -1,10 +1,8 @@
-# Ray TypeScript
+# Ray TypeScript — Distributed tasks and actors
 
-Node.js 22.15.0+ · [npm][lh-pkg] · [Ecosystem][lh-hub]
+Run parallel tasks, stateful actors, and distributed data processing across Node.js workers in TypeScript. Start with two local CPUs and deploy the same worker modules to a cluster using Ray TypeScript’s own protocol.
 
-Run functions in parallel, keep state in actors and process datasets across
-Node.js workers. Start with two local CPUs, then run the same worker modules
-on a cluster using Ray TypeScript's own protocol.
+Node.js 22.15.0+ · [`ray-typescript` on npm][lh-pkg] · [Ecosystem][lh-hub]
 
 [Quick start](#getting-started) · [Features](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/FEATURES.md) · [Cluster deployment](#cluster-deployment) · [Development](#development) · [License](LICENSE)
 

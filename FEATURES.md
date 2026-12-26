@@ -1,4 +1,6 @@
-# Ray features
+# Ray TypeScript features
+
+[Quick start](README.md#getting-started) · [ray-typescript](README.md)
 
 ## Distribute tasks
 
