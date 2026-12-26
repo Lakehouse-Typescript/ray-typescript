@@ -53,7 +53,14 @@ The worker loads the function from the registered file.
 
 A top-level object reference is resolved before the task runs. References inside arrays, maps, sets, and objects remain references. Values are snapshotted when submitted and use Node's V8 serialization format.
 
-`ray.get` accepts one reference or an array of references. Its optional `timeoutMs` limits the wait. `ray.wait` returns ready and remaining references in input order. `ray.cancel` stops a running task and cancels pending work.
+`ray.get` accepts one reference or an array. A batch preserves input order and
+repeated references. If one result fails, the batch rejects and the other tasks
+keep running. The optional `timeoutMs` limits how long the batch waits.
+
+`ray.wait` takes unique references and returns `ready` and `remaining` in input
+order. Set `numReturns` to wait for more than one result. Failed tasks count
+as ready. Call `ray.get` on a ready reference to read its value or catch its
+error. Use `ray.cancel` to stop a running task or cancel pending work.
 
 Tasks can use `getRuntime()` from `ray-typescript` to submit child tasks. Waiting on a child with `get`, `wait`, or `sleep` temporarily yields the task's CPU allocation.
 

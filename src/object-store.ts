@@ -21,7 +21,7 @@ export function validateTimeout(timeoutMs: number | undefined): void {
 
 export class ObjectStore {
   private readonly entries = new Map<string, Entry>();
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = new Map<string, Set<(id: string) => void>>();
   private memoryBytes = 0;
   private spilledBytes = 0;
   private clock = 0;
@@ -52,14 +52,14 @@ export class ObjectStore {
       this.entries.set(id, { state: "failed", error: toWireError(error) });
       this.memoryBytes -= data.length;
     }
-    this.notify();
+    this.notify(id);
   }
 
   fail(id: string, error: unknown): void {
     const entry = this.entry(id);
     if (entry.state !== "pending") return;
     this.entries.set(id, { state: "failed", error: toWireError(error) });
-    this.notify();
+    this.notify(id);
   }
 
   private entry(id: string): Entry {
@@ -87,8 +87,54 @@ export class ObjectStore {
     }
   }
 
-  private notify(): void {
-    for (const listener of [...this.listeners]) listener();
+  private notify(id: string): void {
+    const listeners = this.listeners.get(id);
+    if (!listeners) return;
+    this.listeners.delete(id);
+    for (const listener of listeners) listener(id);
+  }
+
+  // Each object settles once. Subscribe only to the pending IDs in this request.
+  private waitForPending(
+    pending: Set<string>, needed: number, mode: "get" | "wait", timeoutMs?: number, signal?: AbortSignal,
+  ): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      let timer: NodeJS.Timeout | undefined;
+      const finish = (error?: Error): void => {
+        for (const id of pending) {
+          const listeners = this.listeners.get(id)!;
+          listeners.delete(onReady);
+          if (!listeners.size) this.listeners.delete(id);
+        }
+        signal?.removeEventListener("abort", onAbort);
+        if (timer) clearTimeout(timer);
+        if (error) reject(error);
+        else resolve();
+      };
+      const onReady = (id: string): void => {
+        pending.delete(id);
+        if (this.closed) return finish(new UnavailableError("Object store is closed"));
+        // A failed object counts as ready for wait, but rejects a get immediately.
+        if (mode === "get") {
+          const entry = this.entry(id);
+          if (entry.state === "failed") return finish(fromWireError(entry.error));
+        }
+        if (--needed === 0) finish();
+      };
+      const onAbort = (): void => finish(new TaskCancelledError("Operation was cancelled"));
+      for (const id of pending) {
+        let listeners = this.listeners.get(id);
+        if (!listeners) {
+          listeners = new Set();
+          this.listeners.set(id, listeners);
+        }
+        listeners.add(onReady);
+      }
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (timeoutMs !== undefined) {
+        timer = setTimeout(() => finish(), Math.min(timeoutMs, 2_147_483_647));
+      }
+    });
   }
 
   async wait(ids: string[], numReturns: number, timeoutMs?: number, signal?: AbortSignal): Promise<{ ready: string[]; remaining: string[] }> {
@@ -98,48 +144,50 @@ export class ObjectStore {
       if (ids.length === 0 && numReturns === 0) return { ready: [], remaining: [] };
       throw new InvalidArgumentError("numReturns must be between 1 and the number of references");
     }
-    if (new Set(ids).size !== ids.length) throw new InvalidArgumentError("Object references must be unique");
-    for (const id of ids) this.entry(id);
-    const result = (): { ready: string[]; remaining: string[] } => {
-      const ready = ids.filter((id) => this.entry(id).state !== "pending").slice(0, numReturns);
-      const selected = new Set(ready);
-      return { ready, remaining: ids.filter((id) => !selected.has(id)) };
-    };
-    if (result().ready.length >= numReturns || timeoutMs === 0) return result();
-    await new Promise<void>((resolve, reject) => {
-      let timer: NodeJS.Timeout | undefined;
-      const cleanup = (): void => {
-        this.listeners.delete(check);
-        signal?.removeEventListener("abort", onAbort);
-        if (timer) clearTimeout(timer);
-      };
-      const check = (): void => {
-        if (this.closed) {
-          cleanup();
-          reject(new UnavailableError("Object store is closed"));
-        } else if (result().ready.length >= numReturns) {
-          cleanup();
-          resolve();
-        }
-      };
-      const onAbort = (): void => { cleanup(); reject(new TaskCancelledError("Operation was cancelled")); };
-      this.listeners.add(check);
-      signal?.addEventListener("abort", onAbort, { once: true });
-      if (timeoutMs !== undefined) {
-        timer = setTimeout(() => { cleanup(); resolve(); }, Math.min(timeoutMs, 2_147_483_647));
-      }
-    });
-    return result();
+    const pending = new Set(ids);
+    if (pending.size !== ids.length) throw new InvalidArgumentError("Object references must be unique");
+    let needed = numReturns;
+    for (const id of ids) {
+      if (this.isPending(id)) continue;
+      pending.delete(id);
+      needed--;
+    }
+    if (needed > 0 && timeoutMs !== 0) await this.waitForPending(pending, needed, "wait", timeoutMs, signal);
+
+    // Several objects can settle in the same turn. Select in input order.
+    const ready: string[] = [];
+    const remaining: string[] = [];
+    for (const id of ids) {
+      if (ready.length < numReturns && !this.isPending(id)) ready.push(id);
+      else remaining.push(id);
+    }
+    return { ready, remaining };
   }
 
   async get(id: string, timeoutMs?: number, signal?: AbortSignal): Promise<string> {
-    const { ready } = await this.wait([id], 1, timeoutMs, signal);
-    if (ready.length === 0) throw new GetTimeoutError(`Timed out waiting for object ${id}`);
-    const entry = this.entry(id);
-    if (entry.state === "failed") throw fromWireError(entry.error);
-    if (entry.state !== "ready") throw new UnavailableError("Object is not ready");
-    entry.access = ++this.clock;
-    return (entry.data ?? readFileSync(entry.path!)).toString("base64");
+    return (await this.getMany([id], timeoutMs, signal))[0]!;
+  }
+
+  async getMany(ids: string[], timeoutMs?: number, signal?: AbortSignal): Promise<string[]> {
+    validateTimeout(timeoutMs);
+    if (signal?.aborted) throw new TaskCancelledError("Operation was cancelled");
+    if (timeoutMs !== 0) {
+      const pending = new Set<string>();
+      for (const id of ids) {
+        const entry = this.entry(id);
+        if (entry.state === "failed") throw fromWireError(entry.error);
+        if (entry.state === "pending") pending.add(id);
+      }
+      if (pending.size) await this.waitForPending(pending, pending.size, "get", timeoutMs, signal);
+    }
+
+    return ids.map((id) => {
+      const entry = this.entry(id);
+      if (entry.state === "pending") throw new GetTimeoutError(`Timed out waiting for object ${id}`);
+      if (entry.state === "failed") throw fromWireError(entry.error);
+      entry.access = ++this.clock;
+      return (entry.data ?? readFileSync(entry.path!)).toString("base64");
+    });
   }
 
   stats(): { pending: number; ready: number; failed: number; memoryBytes: number; spilledBytes: number } {
@@ -150,7 +198,7 @@ export class ObjectStore {
 
   close(): void {
     this.closed = true;
-    this.notify();
+    for (const id of this.listeners.keys()) this.notify(id);
     this.entries.clear();
     if (this.directory) rmSync(this.directory, { recursive: true, force: true });
   }

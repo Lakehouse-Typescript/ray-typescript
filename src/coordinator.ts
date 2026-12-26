@@ -201,8 +201,7 @@ export class Coordinator {
       }
       case "object.getMany": {
         const p = params as RpcParams<"object.getMany">;
-        return this.blocking(p.callerTaskId, p.ids, (signal) =>
-          Promise.all(p.ids.map((id) => this.store.get(id, p.timeoutMs, signal))));
+        return this.blocking(p.callerTaskId, p.ids, (signal) => this.store.getMany(p.ids, p.timeoutMs, signal));
       }
       case "object.wait": {
         const p = params as RpcParams<"object.wait">;
@@ -342,7 +341,11 @@ export class Coordinator {
   }
 
   private async resolveArgs(args: WireArgument[], signal: AbortSignal): Promise<string[]> {
-    return Promise.all(args.map((arg) => "value" in arg ? arg.value : this.store.get(arg.ref, undefined, signal)));
+    const ids: string[] = [];
+    for (const arg of args) if (!("value" in arg)) ids.push(arg.ref);
+    const values = ids.length ? await this.store.getMany(ids, undefined, signal) : [];
+    let index = 0;
+    return args.map((arg) => "value" in arg ? arg.value : values[index++]!);
   }
 
   private async prepare(task: Job): Promise<void> {
