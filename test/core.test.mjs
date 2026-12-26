@@ -48,8 +48,9 @@ test("objects are snapshots and spill to disk", async () => {
 test("wait preserves input order and timeout leaves work running", async () => {
   await withRuntime({}, async (ray) => {
     const delay = ray.task("work", "delay");
-    const slow = delay.remote(250, "slow");
-    const fast = delay.remote(5, "fast");
+    // Make completion order independent of worker startup times.
+    const fast = delay.remote(5, 250);
+    const slow = delay.remote(fast, "slow");
     const { ready, remaining } = await ray.wait([slow, fast], { numReturns: 1 });
     assert.deepEqual(ready, [fast]);
     assert.deepEqual(remaining, [slow]);
