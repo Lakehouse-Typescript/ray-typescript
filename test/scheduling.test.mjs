@@ -108,3 +108,86 @@ test("zero history retains live work and retries, invalid limits fail at startup
   assert.deepEqual((await ray.state()).tasks, []);
   await assert.rejects(ray.get(waiting), TaskCancelledError);
 });
+
+test("task and actor submissions snapshot resource requirements before dispatch", async (t) => {
+  const ray = await init({ modules, numCpus: 1, resources: { custom: 1 } });
+  t.after(() => ray.close());
+  const options = { numCpus: 1, resources: { custom: 1 } };
+  const task = ray.task("work", "square", options).remote(9);
+  const actor = ray.actor("work", "Counter", options).remote(7);
+  options.resources.custom = 2;
+  options.numCpus = 2;
+  assert.equal(await ray.get(task, { timeoutMs: 3000 }), 81);
+  assert.equal(await ray.get(actor.read.remote(), { timeoutMs: 3000 }), 7);
+  await actor.$kill();
+  assert.equal((await ray.state()).nodes[0].available.custom, 1);
+});
+
+test("a saturated worker checks each placement requirement once per scheduling pass", async (t) => {
+  const head = new Coordinator({ token: "test", maxTaskHistory: 1 });
+  const gate = Promise.withResolvers();
+  t.after(async () => { gate.resolve(); await head.close(); });
+  const started = [];
+  head.addLocalNode("local", {
+    async task({ context }) {
+      started.push(context.taskId);
+      if (context.taskId === "gate") await gate.promise;
+      return { ok: true, value: "YQ==" };
+    },
+    cancel: async () => {},
+  }, { CPU: 1, GPU: 0, x: 1, y: 1 }, ["work"]);
+  const dispatch = head.dispatch;
+  await dispatch("session.open", { id: "s", namespace: "test" });
+  const submit = (id, options = {}, module = "work") => dispatch("task.submit", {
+    sessionId: "s", id, options, args: [], definition: { module, exportName: "f" },
+  });
+  const selection = t.mock.method(head, "selectNode");
+  await submit("gate");
+  const ids = Array.from({ length: 128 }, (_, i) => String(i));
+  for (const [i, id] of ids.entries()) {
+    await submit(id, { resources: i % 2 ? { x: 1, y: 1 } : { y: 1, x: 1 }, maxRetries: i % 3 });
+  }
+  assert.equal(selection.mock.callCount(), 2);
+  // The first and a middle element can disappear before the queue runs.
+  for (const id of ["0", "50"]) await dispatch("task.cancel", { id });
+  await submit("zero", { numCpus: 0 });
+  await dispatch("object.get", { id: "zero", timeoutMs: 1000 });
+  assert.deepEqual(started, ["gate", "zero"]);
+  gate.resolve();
+  await dispatch("object.get", { id: ids.at(-1), timeoutMs: 3000 });
+  assert.deepEqual(started, ["gate", "zero", ...ids.filter(id => id !== "0" && id !== "50")]);
+  assert.ok(selection.mock.callCount() <= 3 * ids.length + 5);
+  assert.equal((await dispatch("cluster.state", {})).nodes[0].available.CPU, 1);
+});
+
+test("different placement needs interleave in order and blocked queues do not prevent runnable work", async (t) => {
+  const head = new Coordinator({ token: "test" });
+  t.after(() => head.close());
+  const dispatch = head.dispatch;
+  await dispatch("session.open", { id: "s", namespace: "test" });
+  const submit = (id, options = {}, module = "work") => dispatch("task.submit", {
+    sessionId: "s", id, options, args: [], definition: { module, exportName: "f" },
+  });
+  await submit("missing", {}, "unregistered");
+  await submit("pinned", { nodeId: "other" });
+  await submit("gpu", { numGpus: 1 });
+  await submit("custom", { resources: { absent: 1 } });
+  await submit("a");
+  await submit("b", { nodeId: "other", softNodeAffinity: true });
+  await submit("c");
+  await submit("d", { resources: { x: 1 } });
+  await submit("e", { nodeId: "other", softNodeAffinity: true });
+  await submit("f");
+  const started = [];
+  head.addLocalNode("local", {
+    async task({ context }) {
+      started.push(context.taskId);
+      return { ok: true, value: "YQ==" };
+    },
+    cancel: async () => {},
+  }, { CPU: 6, GPU: 0, x: 1 }, ["work"]);
+  await dispatch("object.get", { id: "f", timeoutMs: 1000 });
+  assert.deepEqual(started, ["a", "b", "c", "d", "e", "f"]);
+  assert.deepEqual((await dispatch("cluster.state", {})).objects,
+    { ready: 6, pending: 4, failed: 0, memoryBytes: 6, spilledBytes: 0 });
+});

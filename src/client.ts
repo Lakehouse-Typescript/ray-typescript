@@ -24,6 +24,12 @@ function observe(promise: Promise<void>): Promise<void> {
   return promise;
 }
 
+// The local transport passes objects by reference. Freeze the placement
+// request at submission so later edits cannot change a queued job's needs.
+function snapshotOptions<T extends ResourceOptions>(options: T): T {
+  return options.resources ? { ...options, resources: { ...options.resources } } : { ...options };
+}
+
 export class RemoteTask<F extends AnyFunction> {
   constructor(
     private readonly runtime: RayRuntime,
@@ -216,6 +222,7 @@ export class RayRuntime {
   /** @internal */
   submitTask<R>(definition: WorkDefinition, options: TaskOptions, args: readonly unknown[]): ObjectRef<R> {
     const id = randomUUID();
+    options = snapshotOptions(options);
     const encoded = this.arguments(args);
     const accepted = this.enqueue(async () => {
       await encoded.accepted;
@@ -227,6 +234,7 @@ export class RayRuntime {
   /** @internal */
   createActor<T extends object>(definition: WorkDefinition, options: ActorOptions, args: readonly unknown[]): ActorHandle<T> {
     const id = randomUUID();
+    options = snapshotOptions(options);
     const encoded = this.arguments(args);
     const accepted = this.enqueue(async () => {
       await encoded.accepted;

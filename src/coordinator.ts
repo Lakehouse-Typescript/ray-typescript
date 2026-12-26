@@ -5,6 +5,7 @@ import {
   ObjectNotFoundError, TaskCancelledError, TaskExecutionError, UnavailableError,
 } from "./errors.js";
 import { ObjectStore, validateTimeout } from "./object-store.js";
+import { PendingTasks } from "./pending-tasks.js";
 import { placeBundles, validatePlacement } from "./placement.js";
 import { adjust, fits, requiredResources, validateActorOptions, validateTaskOptions } from "./resources.js";
 import { remoteDispatch } from "./rpc.js";
@@ -129,7 +130,7 @@ export class Coordinator {
   private readonly sessions = new Map<string, string>();
   private readonly tasks = new Map<string, Job>();
   private readonly history: TaskHistory;
-  private readonly pendingTasks = new Set<Job>();
+  private readonly pendingTasks = new PendingTasks<Job>();
   private readonly actors = new Map<string, Actor>();
   private readonly pendingActors = new Set<Actor>();
   private readonly names = new Map<string, string>();
@@ -373,10 +374,7 @@ export class Coordinator {
       task.resolvedArgs = resolved;
       task.state = "PENDING";
       if (task.actorId) this.scheduleCalls(this.actors.get(task.actorId)!);
-      else {
-        this.pendingTasks.add(task);
-        this.schedule();
-      }
+      else if (this.pendingTasks.add(task, task.definition!.module, task.options!)) this.schedule();
     } catch (error) {
       if (task.state === "WAITING_FOR_ARGS") this.failTask(task, error);
     }
@@ -616,11 +614,10 @@ export class Coordinator {
         }
       }
       this.placeGroups();
-      for (const task of this.pendingTasks) {
+      this.pendingTasks.drain((task) => {
         const required = requiredResources(task.options!, 1);
         const selection = this.selectNode(task.definition!.module, required, task.options!);
-        if (!selection) continue;
-        this.pendingTasks.delete(task);
+        if (!selection) return false;
         const { node, ledger } = selection;
         adjust(ledger, required, -1);
         task.ledger = ledger;
@@ -630,7 +627,8 @@ export class Coordinator {
         task.nodeId = node.id;
         task.attempt++;
         void this.runTask(task, node);
-      }
+        return true;
+      });
       for (const actor of this.pendingActors) {
         if (actor.cleaning) continue;
         const options = actor.request.options;
@@ -767,7 +765,7 @@ export class Coordinator {
       if (task.state === "PENDING") {
         delete task.nodeId;
         task.controller = new AbortController();
-        this.pendingTasks.add(task);
+        this.pendingTasks.add(task, task.definition!.module, task.options!);
       }
       this.schedule();
     }
