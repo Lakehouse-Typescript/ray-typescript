@@ -787,8 +787,9 @@ export class Coordinator {
   }
 
   private completeTask(task: Job, value: string): void {
-    this.store.complete(task.id, value);
-    this.finishTask(task, "SUCCEEDED");
+    // Storage failure is terminal. Running user code again could repeat side effects.
+    const stored = this.store.complete(task.id, value);
+    this.finishTask(task, stored ? "SUCCEEDED" : "FAILED");
   }
 
   private failTask(task: Job, error: unknown): void {

@@ -314,8 +314,12 @@ late result, or `await ray.cancel(ref)` to request task cancellation.
 
 `await ray.wait([ref], { timeoutMs: 500 })` returns `ready` and `remaining`
 when the wait ends. This is useful for polling several tasks. The head's
-`maxObjectMemoryBytes` sets an object-store budget independently of these
-waits. Remote work may already have produced side effects before cancellation.
+`maxObjectMemoryBytes` sets a budget for serialized results in memory.
+The head spills the least recently read objects first. Results larger than the
+budget go straight to disk. If the head cannot store a result, the task or
+actor call fails and `get` reports the storage error. The runtime does not
+retry the operation because the worker may already have produced side effects.
+Cancellation also leaves any earlier side effects in place.
 
 ## Development
 

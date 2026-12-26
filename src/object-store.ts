@@ -8,9 +8,18 @@ import {
 } from "./errors.js";
 import type { WireError } from "./errors.js";
 
+interface Resident {
+  state: "ready";
+  id: string;
+  data: Buffer;
+  older: Resident | undefined;
+  newer: Resident | undefined;
+}
+
 type Entry =
   | { state: "pending" }
-  | { state: "ready"; data?: Buffer; path?: string; size: number; access: number }
+  | Resident
+  | { state: "ready"; path: string }
   | { state: "failed"; error: WireError };
 
 export function validateTimeout(timeoutMs: number | undefined): void {
@@ -24,7 +33,10 @@ export class ObjectStore {
   private readonly listeners = new Map<string, Set<(id: string) => void>>();
   private memoryBytes = 0;
   private spilledBytes = 0;
-  private clock = 0;
+  private oldest: Resident | undefined;
+  private newest: Resident | undefined;
+  private ready = 0;
+  private failed = 0;
   private directory: string | undefined;
   private closed = false;
 
@@ -40,25 +52,41 @@ export class ObjectStore {
     this.entries.set(id, { state: "pending" });
   }
 
-  complete(id: string, value: string): void {
+  complete(id: string, value: string): boolean {
     const entry = this.entry(id);
-    if (entry.state !== "pending") return;
-    const data = Buffer.from(value, "base64");
-    this.entries.set(id, { state: "ready", data, size: data.length, access: ++this.clock });
-    this.memoryBytes += data.length;
+    if (entry.state !== "pending") return entry.state === "ready";
     try {
-      this.spill();
+      const data = Buffer.from(value, "base64");
+      if (data.length > this.maxMemoryBytes) {
+        // This value cannot fit even in an empty cache. Leave hot objects alone.
+        this.spill(id, data);
+      } else {
+        while (this.memoryBytes + data.length > this.maxMemoryBytes) {
+          const oldest = this.oldest!;
+          // Keep the resident value readable until its write succeeds.
+          this.spill(oldest.id, oldest.data);
+          this.unlink(oldest);
+          this.memoryBytes -= oldest.data.length;
+        }
+        const resident: Resident = { state: "ready", id, data, older: undefined, newer: undefined };
+        this.entries.set(id, resident);
+        this.append(resident);
+        this.memoryBytes += data.length;
+      }
     } catch (error) {
-      this.entries.set(id, { state: "failed", error: toWireError(error) });
-      this.memoryBytes -= data.length;
+      this.fail(id, error);
+      return false;
     }
+    this.ready++;
     this.notify(id);
+    return true;
   }
 
   fail(id: string, error: unknown): void {
     const entry = this.entry(id);
     if (entry.state !== "pending") return;
     this.entries.set(id, { state: "failed", error: toWireError(error) });
+    this.failed++;
     this.notify(id);
   }
 
@@ -70,21 +98,34 @@ export class ObjectStore {
 
   isPending(id: string): boolean { return this.entry(id).state === "pending"; }
 
-  private spill(): void {
-    while (this.memoryBytes > this.maxMemoryBytes) {
-      let oldest: Extract<Entry, { state: "ready" }> | undefined;
-      for (const entry of this.entries.values()) {
-        if (entry.state === "ready" && entry.data && (!oldest || entry.access < oldest.access)) oldest = entry;
-      }
-      if (!oldest?.data) return;
-      this.directory ??= mkdtempSync(join(tmpdir(), "ray-ts-"));
-      const path = join(this.directory, randomUUID());
-      writeFileSync(path, oldest.data, { mode: 0o600 });
-      oldest.path = path;
-      delete oldest.data;
-      this.memoryBytes -= oldest.size;
-      this.spilledBytes += oldest.size;
+  // Keep only resident objects in recency order. Both reads and evictions
+  // touch a constant number of entries regardless of the spill history.
+  private unlink(entry: Resident): void {
+    if (entry.older) entry.older.newer = entry.newer;
+    else this.oldest = entry.newer;
+    if (entry.newer) entry.newer.older = entry.older;
+    else this.newest = entry.older;
+  }
+
+  private append(entry: Resident): void {
+    entry.older = this.newest;
+    entry.newer = undefined;
+    if (this.newest) this.newest.newer = entry;
+    else this.oldest = entry;
+    this.newest = entry;
+  }
+
+  private spill(id: string, data: Buffer): void {
+    this.directory ??= mkdtempSync(join(tmpdir(), "ray-ts-"));
+    const path = join(this.directory, randomUUID());
+    try {
+      writeFileSync(path, data, { mode: 0o600 });
+    } catch (error) {
+      try { rmSync(path, { force: true }); } catch { /* Retry cleanup at close. */ }
+      throw error;
     }
+    this.entries.set(id, { state: "ready", path });
+    this.spilledBytes += data.length;
   }
 
   private notify(id: string): void {
@@ -181,25 +222,39 @@ export class ObjectStore {
       if (pending.size) await this.waitForPending(pending, pending.size, "get", timeoutMs, signal);
     }
 
+    let spilled: Map<string, string> | undefined;
     return ids.map((id) => {
       const entry = this.entry(id);
       if (entry.state === "pending") throw new GetTimeoutError(`Timed out waiting for object ${id}`);
       if (entry.state === "failed") throw fromWireError(entry.error);
-      entry.access = ++this.clock;
-      return (entry.data ?? readFileSync(entry.path!)).toString("base64");
+      if ("path" in entry) {
+        const cached = spilled?.get(id);
+        if (cached !== undefined) return cached;
+        const value = readFileSync(entry.path).toString("base64");
+        if (ids.length > 1) (spilled ??= new Map()).set(id, value);
+        return value;
+      }
+      if (entry !== this.newest) {
+        this.unlink(entry);
+        this.append(entry);
+      }
+      return entry.data.toString("base64");
     });
   }
 
   stats(): { pending: number; ready: number; failed: number; memoryBytes: number; spilledBytes: number } {
-    const counts = { pending: 0, ready: 0, failed: 0, memoryBytes: this.memoryBytes, spilledBytes: this.spilledBytes };
-    for (const entry of this.entries.values()) counts[entry.state]++;
-    return counts;
+    return {
+      pending: this.entries.size - this.ready - this.failed, ready: this.ready, failed: this.failed,
+      memoryBytes: this.memoryBytes, spilledBytes: this.spilledBytes,
+    };
   }
 
   close(): void {
     this.closed = true;
     for (const id of this.listeners.keys()) this.notify(id);
     this.entries.clear();
+    this.oldest = this.newest = undefined;
+    this.ready = this.failed = this.memoryBytes = this.spilledBytes = 0;
     if (this.directory) rmSync(this.directory, { recursive: true, force: true });
   }
 }

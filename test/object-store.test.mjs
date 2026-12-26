@@ -115,3 +115,74 @@ test("timeouts, abort and shutdown release pending waits and reads", async () =>
   await assert.rejects(batch, UnavailableError);
   assert.equal(store.listeners.size, 0);
 });
+
+test("eviction follows reads without scanning history or flushing hot objects for oversized writes", async (t) => {
+  const store = new ObjectStore(2);
+  t.after(() => store.close());
+  const scan = t.mock.method(store.entries, "values");
+  function put(id, value = id) {
+    store.create(id);
+    store.complete(id, Buffer.from(value).toString("base64"));
+  }
+  put("a");
+  put("b");
+  assert.equal(await store.get("a"), "YQ==");
+  put("c");
+  assert.ok(store.entries.get("b").path);
+  assert.ok(store.entries.get("a").data);
+  put("large");
+  assert.deepEqual(store.stats(), { ready: 4, pending: 0, failed: 0, memoryBytes: 2, spilledBytes: 6 });
+  assert.deepEqual(await store.getMany(["b", "large", "a", "b"]), ["Yg==", "bGFyZ2U=", "YQ==", "Yg=="]);
+  put("d");
+  assert.ok(store.entries.get("c").path);
+  assert.ok(store.entries.get("a").data);
+  assert.equal(scan.mock.callCount(), 0);
+});
+
+test("a failed eviction preserves resident data, byte counters and future writes", async (t) => {
+  const store = new ObjectStore(2);
+  t.after(() => store.close());
+  store.create("resident");
+  store.complete("resident", "YWI=");
+  const failure = t.mock.method(store, "spill", () => { throw new Error("disk full"); });
+  store.create("bad");
+  const waiting = store.get("bad");
+  store.complete("bad", "Yw==");
+  await assert.rejects(waiting, /disk full/);
+  assert.deepEqual(store.stats(), { ready: 1, failed: 1, pending: 0, memoryBytes: 2, spilledBytes: 0 });
+  assert.equal(await store.get("resident"), "YWI=");
+  failure.mock.restore();
+  store.create("retry");
+  store.complete("retry", "ZA==");
+  assert.deepEqual(await store.getMany(["resident", "retry"]), ["YWI=", "ZA=="]);
+  assert.deepEqual(store.stats(), { ready: 2, failed: 1, pending: 0, memoryBytes: 1, spilledBytes: 2 });
+  store.close();
+  assert.deepEqual(store.stats(), { ready: 0, failed: 0, pending: 0, memoryBytes: 0, spilledBytes: 0 });
+});
+
+test("result storage failure fails tasks and actor calls without repeating user work", async (t) => {
+  const head = new Coordinator({ token: "test", maxObjectMemoryBytes: 0 });
+  t.after(() => head.close());
+  const ok = { ok: true, value: "YQ==" };
+  let runs = 0;
+  const execute = async () => { runs++; return ok; };
+  head.addLocalNode("local", {
+    task: execute, createActor: async () => ok, callActor: execute, killActor: async () => {},
+  }, { CPU: 1, GPU: 0 }, ["work"]);
+  const failure = t.mock.method(head.store, "spill", () => { throw new Error("disk full"); });
+  const dispatch = head.dispatch;
+  await dispatch("session.open", { id: "s", namespace: "test" });
+  const submission = { sessionId: "s", definition: { module: "work", exportName: "f" }, args: [] };
+  await dispatch("task.submit", { ...submission, id: "task", options: { maxRetries: 3, retryExceptions: true } });
+  await dispatch("actor.create", { ...submission, id: "actor", options: { maxRestarts: 2, maxTaskRetries: 2 } });
+  const call = { sessionId: "s", actorId: "actor", method: "increment", args: [] };
+  await dispatch("actor.call", { ...call, id: "call" });
+  for (const id of ["task", "call"]) await assert.rejects(dispatch("object.get", { id }), /disk full/);
+  const state = await dispatch("cluster.state", {});
+  assert.deepEqual(state.tasks.map(task => [task.state, task.attempt]), [["FAILED", 1], ["FAILED", 1]]);
+  assert.equal(state.actors[0].restarts, 0);
+  assert.equal(runs, 2);
+  failure.mock.restore();
+  await dispatch("actor.call", { ...call, id: "next" });
+  assert.equal(await dispatch("object.get", { id: "next" }), ok.value);
+});
