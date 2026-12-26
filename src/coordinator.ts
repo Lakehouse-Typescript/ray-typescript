@@ -8,6 +8,7 @@ import { ObjectStore, validateTimeout } from "./object-store.js";
 import { placeBundles, validatePlacement } from "./placement.js";
 import { adjust, fits, requiredResources, validateActorOptions, validateTaskOptions } from "./resources.js";
 import { remoteDispatch } from "./rpc.js";
+import { TaskHistory } from "./task-history.js";
 import type { Executor } from "./execution-node.js";
 import type {
   ActorCall, ActorState, ActorSubmission, ClusterState, ExecutionResult, NodeRegistration,
@@ -32,7 +33,6 @@ interface ClusterNode {
 interface Job extends TaskState {
   sessionId: string;
   kind: "task" | "actor";
-  args: WireArgument[];
   resolvedArgs?: string[];
   definition?: WorkDefinition;
   options?: TaskSubmission["options"];
@@ -47,14 +47,16 @@ interface Job extends TaskState {
 
 interface Actor extends ActorState {
   sessionId: string;
-  request: ActorSubmission;
+  request: Pick<ActorSubmission, "definition" | "options">;
   resolvedArgs?: string[];
   controller: AbortController;
   node?: ClusterNode;
   reservation?: Resources;
   ledger?: Resources;
   cleaning?: boolean;
-  queue: Job[];
+  queue: string[];
+  queueHead: number;
+  scheduled: boolean;
   running: Set<Job>;
   generation: number;
   deadError?: Error;
@@ -116,6 +118,7 @@ export interface CoordinatorOptions {
   localOnly?: boolean;
   token: string;
   maxObjectMemoryBytes?: number;
+  maxTaskHistory?: number;
   nodeTimeoutMs?: number;
 }
 
@@ -125,7 +128,10 @@ export class Coordinator {
   private readonly nodes = new Map<string, ClusterNode>();
   private readonly sessions = new Map<string, string>();
   private readonly tasks = new Map<string, Job>();
+  private readonly history: TaskHistory;
+  private readonly pendingTasks = new Set<Job>();
   private readonly actors = new Map<string, Actor>();
+  private readonly pendingActors = new Set<Actor>();
   private readonly names = new Map<string, string>();
   private readonly groups = new Map<string, PlacementGroup>();
   private readonly groupNames = new Map<string, string>();
@@ -145,6 +151,7 @@ export class Coordinator {
     this.localOnly = options.localOnly === true;
     this.token = options.token;
     this.store = new ObjectStore(options.maxObjectMemoryBytes);
+    this.history = new TaskHistory(options.maxTaskHistory);
     this.nodeTimeoutMs = options.nodeTimeoutMs ?? 15_000;
     if (!Number.isSafeInteger(this.nodeTimeoutMs) || this.nodeTimeoutMs < 1_000) {
       throw new InvalidArgumentError("nodeTimeoutMs must be at least 1000");
@@ -341,13 +348,14 @@ export class Coordinator {
     this.store.create(request.id);
     const task: Job = {
       id: request.id, state: "WAITING_FOR_ARGS", attempt: 0, kind: "task",
-      sessionId: request.sessionId, args: request.args, definition: request.definition,
+      sessionId: request.sessionId, definition: request.definition,
       options: request.options, controller: new AbortController(),
     };
     this.tasks.set(task.id, task);
+    this.history.track(task);
     const lost = this.lostAffinity(request.options);
     if (lost) return this.failTask(task, lost);
-    void this.prepare(task);
+    void this.prepare(task, request.args);
   }
 
   private async resolveArgs(args: WireArgument[], signal: AbortSignal): Promise<string[]> {
@@ -358,12 +366,17 @@ export class Coordinator {
     return args.map((arg) => "value" in arg ? arg.value : values[index++]!);
   }
 
-  private async prepare(task: Job): Promise<void> {
+  private async prepare(task: Job, args: WireArgument[]): Promise<void> {
     try {
-      task.resolvedArgs = await this.resolveArgs(task.args, task.controller.signal);
+      const resolved = await this.resolveArgs(args, task.controller.signal);
       if (task.state !== "WAITING_FOR_ARGS") return;
+      task.resolvedArgs = resolved;
       task.state = "PENDING";
-      this.schedule();
+      if (task.actorId) this.scheduleCalls(this.actors.get(task.actorId)!);
+      else {
+        this.pendingTasks.add(task);
+        this.schedule();
+      }
     } catch (error) {
       if (task.state === "WAITING_FOR_ARGS") this.failTask(task, error);
     }
@@ -382,7 +395,8 @@ export class Coordinator {
     if (key && this.names.has(key)) throw new InvalidArgumentError(`Actor ${request.options.name} already exists`);
     const actor: Actor = {
       id: request.id, state: "PENDING", namespace, restarts: 0, sessionId: request.sessionId,
-      request, controller: new AbortController(), queue: [], running: new Set(), generation: 0,
+      request: { options: request.options, definition: request.definition }, controller: new AbortController(),
+      queue: [], queueHead: 0, scheduled: false, running: new Set(), generation: 0,
       ...(request.options.name ? { name: request.options.name } : {}),
     };
     this.actors.set(actor.id, actor);
@@ -392,6 +406,7 @@ export class Coordinator {
     void this.resolveArgs(request.args, actor.controller.signal).then((args) => {
       if (actor.state === "DEAD") return;
       actor.resolvedArgs = args;
+      this.pendingActors.add(actor);
       this.schedule();
     }, (error: unknown) => this.endActor(actor, new ActorDiedError("Actor arguments failed", { cause: error })));
   }
@@ -408,16 +423,17 @@ export class Coordinator {
     this.store.create(request.id);
     const task: Job = {
       id: request.id, state: "WAITING_FOR_ARGS", attempt: 0, kind: "actor",
-      actorId: actor.id, sessionId: request.sessionId, args: request.args, method: request.method,
+      actorId: actor.id, sessionId: request.sessionId, method: request.method,
       controller: new AbortController(),
     };
     this.tasks.set(task.id, task);
+    this.history.track(task);
     if (actor.state === "DEAD") {
       this.failTask(task, actor.deadError ?? new ActorDiedError("Actor is dead"));
       return;
     }
-    actor.queue.push(task);
-    void this.prepare(task);
+    actor.queue.push(task.id);
+    void this.prepare(task, request.args);
   }
 
   private createGroup(request: PlacementGroupRequest): void {
@@ -600,11 +616,11 @@ export class Coordinator {
         }
       }
       this.placeGroups();
-      for (const task of this.tasks.values()) {
-        if (task.kind !== "task" || task.state !== "PENDING" || !task.options || !task.definition) continue;
-        const required = requiredResources(task.options, 1);
-        const selection = this.selectNode(task.definition.module, required, task.options);
+      for (const task of this.pendingTasks) {
+        const required = requiredResources(task.options!, 1);
+        const selection = this.selectNode(task.definition!.module, required, task.options!);
         if (!selection) continue;
+        this.pendingTasks.delete(task);
         const { node, ledger } = selection;
         adjust(ledger, required, -1);
         task.ledger = ledger;
@@ -615,36 +631,52 @@ export class Coordinator {
         task.attempt++;
         void this.runTask(task, node);
       }
-      for (const actor of this.actors.values()) {
-        if ((actor.state === "PENDING" || actor.state === "RESTARTING") && actor.resolvedArgs && !actor.cleaning) {
-          const options = actor.request.options;
-          const required = requiredResources(options, 1);
-          const selection = this.selectNode(actor.request.definition.module, required, options);
-          if (!selection) continue;
-          const { node, ledger } = selection;
-          const held = requiredResources({ ...options, numCpus: options.numCpus ?? 0 }, 0);
-          adjust(ledger, held, -1);
-          actor.ledger = ledger;
-          actor.node = node;
-          actor.nodeId = node.id;
-          actor.reservation = held;
-          actor.state = "CREATING";
-          const generation = ++actor.generation;
-          void this.startActor(actor, node, generation);
-        } else if (actor.state === "ALIVE" && actor.node) {
-          const limit = actor.request.options.maxConcurrency ?? 1;
-          while (actor.running.size < limit) {
-            while (actor.queue.length && ["FAILED", "CANCELLED", "SUCCEEDED"].includes(actor.queue[0]!.state)) actor.queue.shift();
-            const task = actor.queue[0];
-            if (task?.state !== "PENDING" || !task.resolvedArgs) break;
-            actor.queue.shift();
-            actor.running.add(task);
-            task.state = "RUNNING";
-            task.nodeId = actor.node.id;
-            task.attempt++;
-            void this.runActorCall(actor, task, actor.node, actor.generation);
-          }
-        }
+      for (const actor of this.pendingActors) {
+        if (actor.cleaning) continue;
+        const options = actor.request.options;
+        const required = requiredResources(options, 1);
+        const selection = this.selectNode(actor.request.definition.module, required, options);
+        if (!selection) continue;
+        this.pendingActors.delete(actor);
+        const { node, ledger } = selection;
+        const held = requiredResources({ ...options, numCpus: options.numCpus ?? 0 }, 0);
+        adjust(ledger, held, -1);
+        actor.ledger = ledger;
+        actor.node = node;
+        actor.nodeId = node.id;
+        actor.reservation = held;
+        actor.state = "CREATING";
+        const generation = ++actor.generation;
+        void this.startActor(actor, node, generation);
+      }
+    });
+  }
+
+  // Actor calls use the actor's existing reservation. Only this queue needs
+  // waking when an argument settles, a call is cancelled or a slot opens.
+  private scheduleCalls(actor: Actor): void {
+    if (this.closed || actor.scheduled || actor.state !== "ALIVE" || actor.queueHead === actor.queue.length) return;
+    actor.scheduled = true;
+    queueMicrotask(() => {
+      actor.scheduled = false;
+      if (this.closed || actor.state !== "ALIVE" || !actor.node) return;
+      const limit = actor.request.options.maxConcurrency ?? 1;
+      while (actor.running.size < limit && actor.queueHead < actor.queue.length) {
+        const task = this.tasks.get(actor.queue[actor.queueHead]!);
+        if (task && task.state !== "PENDING") break;
+        actor.queueHead++;
+        if (!task) continue; // Cancelled or failed while waiting for arguments.
+        actor.running.add(task);
+        task.state = "RUNNING";
+        task.nodeId = actor.node.id;
+        task.attempt++;
+        void this.runActorCall(actor, task, actor.node, actor.generation);
+      }
+      // Avoid shifting the entire backlog on every call.
+      if (actor.queueHead === actor.queue.length ||
+          (actor.queueHead >= 1024 && actor.queueHead * 2 >= actor.queue.length)) {
+        actor.queue = actor.queue.slice(actor.queueHead);
+        actor.queueHead = 0;
       }
     });
   }
@@ -714,8 +746,7 @@ export class Coordinator {
       }));
       if (task.state !== "RUNNING") return;
       if (result.ok) {
-        task.state = "SUCCEEDED";
-        this.store.complete(task.id, result.value);
+        this.completeTask(task, result.value);
       } else if ((result.kind === "system" || task.options?.retryExceptions) && this.canRetry(task.attempt, task.options?.maxRetries ?? 3)) {
         task.state = "PENDING";
       } else {
@@ -736,6 +767,7 @@ export class Coordinator {
       if (task.state === "PENDING") {
         delete task.nodeId;
         task.controller = new AbortController();
+        this.pendingTasks.add(task);
       }
       this.schedule();
     }
@@ -745,21 +777,34 @@ export class Coordinator {
     return maxRetries === -1 || attempt <= maxRetries;
   }
 
+  private finishTask(task: Job, state: "SUCCEEDED" | "FAILED" | "CANCELLED"): void {
+    const queued = task.state !== "RUNNING";
+    task.state = state;
+    this.tasks.delete(task.id);
+    this.pendingTasks.delete(task);
+    this.history.finish(task);
+    if (queued && task.actorId) this.scheduleCalls(this.actors.get(task.actorId)!);
+  }
+
+  private completeTask(task: Job, value: string): void {
+    this.store.complete(task.id, value);
+    this.finishTask(task, "SUCCEEDED");
+  }
+
   private failTask(task: Job, error: unknown): void {
-    if (["SUCCEEDED", "FAILED", "CANCELLED"].includes(task.state)) return;
-    task.state = "FAILED";
+    if (!this.tasks.has(task.id)) return;
+    this.finishTask(task, "FAILED");
     task.controller.abort();
     this.store.fail(task.id, error);
   }
 
   private async cancelTask(task: Job): Promise<void> {
-    if (["SUCCEEDED", "FAILED", "CANCELLED"].includes(task.state)) return;
+    if (!this.tasks.has(task.id)) return;
     const running = task.state === "RUNNING";
-    task.state = "CANCELLED";
+    this.finishTask(task, "CANCELLED");
     task.controller.abort();
     this.store.fail(task.id, new TaskCancelledError(`Task ${task.id} was cancelled`));
     if (running && task.kind === "task" && task.node) await task.node.executor.cancel(executionId(task.id, task.attempt)).catch(() => {});
-    this.schedule();
   }
 
   private async startActor(actor: Actor, node: ClusterNode, generation: number): Promise<void> {
@@ -775,12 +820,14 @@ export class Coordinator {
         },
       }));
       if (generation !== actor.generation || actor.state === "DEAD") return;
-      if (result.ok) actor.state = "ALIVE";
-      else if (result.kind === "system") this.actorLost(actor, executionError(result));
+      if (result.ok) {
+        actor.state = "ALIVE";
+        this.scheduleCalls(actor);
+      } else if (result.kind === "system") this.actorLost(actor, executionError(result));
       else this.endActor(actor, new ActorDiedError("Actor construction failed", { cause: fromWireError(result.error) }));
     } catch (error) {
       if (generation === actor.generation && actor.state !== "DEAD") this.actorLost(actor, error);
-    } finally { this.schedule(); }
+    }
   }
 
   private async runActorCall(actor: Actor, task: Job, node: ClusterNode, generation: number): Promise<void> {
@@ -797,10 +844,7 @@ export class Coordinator {
         },
       }));
       if (result.ok) {
-        if (task.state === "RUNNING") {
-          task.state = "SUCCEEDED";
-          this.store.complete(task.id, result.value);
-        }
+        if (task.state === "RUNNING") this.completeTask(task, result.value);
       } else {
         failure = executionError(result);
         system = result.kind === "system";
@@ -813,13 +857,14 @@ export class Coordinator {
       if (failure && task.state === "RUNNING") {
         if (system && actor.state !== "DEAD" && this.canRetry(task.attempt, actor.request.options.maxTaskRetries ?? 0)) {
           task.state = "PENDING";
-          actor.queue.unshift(task);
+          if (actor.queueHead) actor.queue[--actor.queueHead] = task.id;
+          else actor.queue.unshift(task.id);
         } else {
           this.failTask(task, system ? actor.deadError ?? new ActorDiedError("Actor call failed", { cause: failure }) : failure);
         }
       }
       actor.running.delete(task);
-      this.schedule();
+      this.scheduleCalls(actor);
     }
   }
 
@@ -848,6 +893,7 @@ export class Coordinator {
     if (max === -1 || actor.restarts < max) {
       actor.restarts++;
       actor.state = "RESTARTING";
+      this.pendingActors.add(actor);
     } else {
       this.endActor(actor, new ActorDiedError("Actor was lost", { cause: error }));
     }
@@ -858,6 +904,8 @@ export class Coordinator {
     if (actor.state === "DEAD") return;
     ++actor.generation;
     actor.state = "DEAD";
+    this.pendingActors.delete(actor);
+    delete actor.resolvedArgs;
     actor.deadError = error;
     actor.controller.abort();
     this.releaseActor(actor);
@@ -865,8 +913,12 @@ export class Coordinator {
       const key = nameKey(actor.namespace, actor.name);
       if (this.names.get(key) === actor.id) this.names.delete(key);
     }
-    for (const task of actor.queue) this.failTask(task, error);
+    for (let i = actor.queueHead; i < actor.queue.length; i++) {
+      const task = this.tasks.get(actor.queue[i]!);
+      if (task) this.failTask(task, error);
+    }
     actor.queue.length = 0;
+    actor.queueHead = 0;
     for (const task of actor.running) this.failTask(task, error);
     this.schedule();
   }
@@ -883,10 +935,7 @@ export class Coordinator {
       id: node.id, alive: node.alive, resources: { ...node.resources }, available: { ...node.available },
       modules: [...node.modules], ...(node.address ? { address: node.address } : {}),
     }));
-    const tasks: TaskState[] = [...this.tasks.values()].map((task) => ({
-      id: task.id, state: task.state, attempt: task.attempt,
-      ...(task.nodeId ? { nodeId: task.nodeId } : {}), ...(task.actorId ? { actorId: task.actorId } : {}),
-    }));
+    const tasks = this.history.list();
     const actors: ActorState[] = [...this.actors.values()].map((actor) => ({
       id: actor.id, state: actor.state, namespace: actor.namespace, restarts: actor.restarts,
       ...(actor.name ? { name: actor.name } : {}), ...(actor.nodeId ? { nodeId: actor.nodeId } : {}),

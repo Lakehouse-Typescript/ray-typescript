@@ -11,6 +11,7 @@ const help = `Usage
   ray-ts head [--host HOST] [--port PORT] [--advertise-host HOST]
               [--modules FILE] [--node-id ID] [--num-cpus N] [--num-gpus N]
               [--resources JSON] [--no-local-node] [--node-timeout-ms N]
+              [--max-task-history N]
   ray-ts worker --head-address URL [--host HOST] [--port PORT]
                 [--advertise-host HOST] [--modules FILE] [--node-id ID]
                 [--num-cpus N] [--num-gpus N] [--resources JSON]
@@ -26,7 +27,7 @@ function parse(args: string[]): Flags {
   const booleans = new Set(["no-local-node", "help"]);
   const values = new Set([
     "host", "port", "advertise-host", "modules", "node-id", "num-cpus", "num-gpus",
-    "resources", "node-timeout-ms", "head-address", "address",
+    "resources", "node-timeout-ms", "max-task-history", "head-address", "address",
   ]);
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!;
@@ -132,9 +133,11 @@ async function main(): Promise<void> {
   };
   if (command === "head") {
     const nodeTimeoutMs = numberFlag(flags, "node-timeout-ms");
+    const maxTaskHistory = numberFlag(flags, "max-task-history");
     const head = await startHead({
       ...common, includeLocalNode: !flags["no-local-node"],
       ...(nodeTimeoutMs !== undefined ? { nodeTimeoutMs } : {}),
+      ...(maxTaskHistory !== undefined ? { maxTaskHistory } : {}),
     });
     console.log(`Head listening at ${head.address}`);
     waitForStop(() => head.close());

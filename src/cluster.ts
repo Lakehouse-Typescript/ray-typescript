@@ -21,6 +21,8 @@ export interface HeadOptions extends NodeOptions {
   namespace?: string;
   includeLocalNode?: boolean;
   maxObjectMemoryBytes?: number;
+  /** Completed task and actor-call records to keep in state(). Defaults to all. */
+  maxTaskHistory?: number;
   nodeTimeoutMs?: number;
 }
 
@@ -66,6 +68,7 @@ async function openHead(options: HeadOptions, localOnly: boolean): Promise<RayHe
     localOnly,
     token,
     ...(options.maxObjectMemoryBytes !== undefined ? { maxObjectMemoryBytes: options.maxObjectMemoryBytes } : {}),
+    ...(options.maxTaskHistory !== undefined ? { maxTaskHistory: options.maxTaskHistory } : {}),
     ...(options.nodeTimeoutMs !== undefined ? { nodeTimeoutMs: options.nodeTimeoutMs } : {}),
   });
   const local = options.includeLocalNode === false ? undefined : new ExecutionNode(options.modules);

@@ -100,6 +100,9 @@ try {
 
 Actors keep state in a dedicated worker. Methods run in submission order by default. Set `maxConcurrency` to allow asynchronous methods to overlap in the same worker.
 
+If an argument fails or is cancelled, that call fails before the method runs.
+Later calls continue in order as soon as their own arguments are ready.
+
 ```ts
 import type { Counter } from "./workloads.js";
 
@@ -287,7 +290,16 @@ Search domains include `choice`, `gridSearch`, `uniform`, `logUniform`, and `ran
 
 ## Runtime scope
 
-The head coordinates scheduling and owns the object store. Objects spill to temporary local storage after the configured memory limit. Object data and task history are retained for the lifetime of the head. Cluster state lives in the head process and a new head starts a new cluster. Worker modules are explicitly registered and should be deployed at the same version on every node.
+The head coordinates scheduling and owns the object store. Objects spill to temporary local storage after the configured memory limit. Object data stays available for the lifetime of the head. Cluster state lives in the head process and a new head starts a new cluster. Worker modules are explicitly registered and should be deployed at the same version on every node.
+
+`ray.state().tasks` lists all active tasks and actor calls, plus their completed
+history in submission order. The head releases job inputs when work finishes.
+By default it keeps every status record. For a long-running service, pass
+`maxTaskHistory: 10000` to `init` or `startHead`, or use
+`ray-ts head --max-task-history 10000`. This keeps the 10,000 most recent
+completions, including failures and cancellations. Set the limit to `0` to
+show only active work. Removing a status record leaves `get` and `wait`
+unchanged. Results can still use memory and disk until the head stops.
 
 Ray TypeScript uses HTTP and V8 serialization between its own nodes.
 The [Ray Core concepts](https://docs.ray.io/en/latest/core/index.html) explain
