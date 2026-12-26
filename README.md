@@ -224,6 +224,8 @@ Datasets support `map`, `filter`, `flatMap`, `mapBatches`, `limit`, `repartition
 
 File paths must be accessible to the executing nodes. HTTP URLs are supported by readers. Global sorting and aggregation currently use a single worker, while block transformations and file operations run in parallel.
 
+`aggregateBy` emits groups in first-seen order. `count` includes every row. `sum`, `mean`, `min`, and `max` skip non-numeric values and return `null` when a group has no numbers in that column. The worker keeps running statistics per group and column, so it does not need a second copy of the rows for grouping.
+
 ## Serve
 
 ```ts

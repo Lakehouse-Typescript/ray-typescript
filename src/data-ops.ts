@@ -24,7 +24,7 @@ export async function applyBlock(block: unknown[], steps: DataStep[]): Promise<u
       for (let index = 0; index < rows.length; index += size) {
         const batch = await Reflect.apply(fn, undefined, [rows.slice(index, index + size)]) as unknown;
         if (!Array.isArray(batch)) throw new InvalidArgumentError("mapBatches must return an array");
-        next.push(...batch);
+        for (const item of batch) next.push(item);
       }
       rows = next;
     } else {
@@ -35,7 +35,7 @@ export async function applyBlock(block: unknown[], steps: DataStep[]): Promise<u
         else if (step.kind === "filter") { if (value) next.push(row); }
         else {
           if (!Array.isArray(value)) throw new InvalidArgumentError("flatMap must return an array");
-          next.push(...value);
+          for (const item of value) next.push(item);
         }
       }
       rows = next;
@@ -65,27 +65,56 @@ export function sortBlocks(key: string, descending: boolean, ...blocks: unknown[
   });
 }
 
+interface NumericStats {
+  count: number;
+  sum: number;
+  min: number;
+  max: number;
+}
+
 export function aggregateBlocks(key: string, aggregations: Record<string, Aggregate>, ...blocks: unknown[][]): Record<string, unknown>[] {
-  const groups = new Map<unknown, unknown[]>();
-  for (const row of blocks.flat()) {
-    const value = field(row, key);
-    const rows = groups.get(value) ?? [];
-    rows.push(row);
-    groups.set(value, rows);
+  const outputs = Object.entries(aggregations);
+
+  // Share a single pass over each input column across all requested statistics.
+  const indices = new Map<string, number>();
+  for (const [, aggregation] of outputs) {
+    if (aggregation.op !== "count" && !indices.has(aggregation.column)) indices.set(aggregation.column, indices.size);
   }
-  return [...groups].map(([group, rows]) => {
-    const result: Record<string, unknown> = { [key]: group };
-    for (const [name, aggregation] of Object.entries(aggregations)) {
-      if (name === key) throw new InvalidArgumentError("Aggregation name conflicts with the group key");
-      if (aggregation.op === "count") { result[name] = rows.length; continue; }
-      const values = rows.map((row) => field(row, aggregation.column)).filter((value): value is number => typeof value === "number");
-      if (!values.length) { result[name] = null; continue; }
-      if (aggregation.op === "min") result[name] = values.reduce((a, b) => Math.min(a, b));
-      else if (aggregation.op === "max") result[name] = values.reduce((a, b) => Math.max(a, b));
-      else {
-        const sum = values.reduce((a, b) => a + b, 0);
-        result[name] = aggregation.op === "mean" ? sum / values.length : sum;
+  const columns = [...indices.keys()];
+  const groups = new Map<unknown, { count: number; stats: NumericStats[] }>();
+  for (const block of blocks) {
+    // Like Array.flat(), skip holes in sparse input blocks.
+    block.forEach((row) => {
+      const value = field(row, key);
+      let group = groups.get(value);
+      if (!group) {
+        group = { count: 0, stats: columns.map(() => ({ count: 0, sum: 0, min: Infinity, max: -Infinity })) };
+        groups.set(value, group);
       }
+      group.count++;
+      for (let index = 0; index < columns.length; index++) {
+        const cell = field(row, columns[index]!);
+        if (typeof cell !== "number") continue;
+        const stats = group.stats[index]!;
+        stats.count++;
+        stats.sum += cell;
+        stats.min = Math.min(stats.min, cell);
+        stats.max = Math.max(stats.max, cell);
+      }
+    });
+  }
+
+  if (!groups.size) return [];
+  if (outputs.some(([name]) => name === key)) throw new InvalidArgumentError("Aggregation name conflicts with the group key");
+  return Array.from(groups, ([value, group]) => {
+    const result: Record<string, unknown> = { [key]: value };
+    for (const [name, aggregation] of outputs) {
+      let output: number | null = group.count;
+      if (aggregation.op !== "count") {
+        const stats = group.stats[indices.get(aggregation.column)!]!;
+        output = !stats.count ? null : aggregation.op === "mean" ? stats.sum / stats.count : stats[aggregation.op];
+      }
+      Object.defineProperty(result, name, { value: output, enumerable: true, writable: true, configurable: true });
     }
     return result;
   });
