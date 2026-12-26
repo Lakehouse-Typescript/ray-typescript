@@ -1,6 +1,6 @@
 {
   "name": "ray-typescript",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Run parallel tasks, stateful actors, and distributed data processing across Node.js workers in TypeScript.",
   "repository": {
     "type": "git",
