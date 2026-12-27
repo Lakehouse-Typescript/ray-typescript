@@ -353,6 +353,11 @@ export class RayRuntime {
 
   async state(): Promise<ClusterState> { return this.dispatch("cluster.state", {}); }
 
+  /** Calls `close()` at the end of an `await using` scope. */
+  [Symbol.asyncDispose](): Promise<void> {
+    return this.close();
+  }
+
   async close(): Promise<void> {
     if (this.closing) return this.closing;
     this.closed = true;

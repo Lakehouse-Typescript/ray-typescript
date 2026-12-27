@@ -333,6 +333,13 @@ actor call fails and `get` reports the storage error. The runtime does not
 retry the operation because the worker may already have produced side effects.
 Cancellation also leaves any earlier side effects in place.
 
+## Resource cleanup
+
+Use `await using` with `RayRuntime` to call `close()` on scope exit.
+
+Keep the runtime in scope through the last result you consume. Cleanup waits for the
+runtime to close.
+
 ## Development
 
 Build and check the package from a local checkout.
