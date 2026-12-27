@@ -1,10 +1,59 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  GetTimeoutError, init, InvalidArgumentError, ObjectNotFoundError, TaskCancelledError,
+  GetTimeoutError, init, InvalidArgumentError, ObjectNotFoundError, RayRuntime, TaskCancelledError,
 } from "../dist/index.js";
+import { Coordinator } from "../dist/coordinator.js";
+import { placeBundles } from "../dist/placement.js";
 
 const modules = { work: new URL("./fixtures/workloads.mjs", import.meta.url) };
+
+test("STRICT_SPREAD leaves the only GPU node for the bundle that needs it", async (t) => {
+  const head = new Coordinator({ token: "test" });
+  t.after(() => head.close());
+  const ray = await RayRuntime.open(head.dispatch);
+  // Distinct CPU capacities used to force a permutation search past its visit limit.
+  for (let i = 0; i < 10; i++) {
+    head.addLocalNode(`n${i}`, {}, { CPU: i + 2, GPU: i === 0 ? 1 : 0 }, []);
+  }
+  const before = (await ray.state()).nodes;
+  const bundles = [...Array.from({ length: 9 }, () => ({ CPU: 2 })), { GPU: 1 }];
+  const group = ray.createPlacementGroup(bundles, { strategy: "STRICT_SPREAD" });
+  await group.ready({ timeoutMs: 1000 });
+  const { placementGroups, nodes } = await ray.state();
+  const { nodeIds } = placementGroups[0];
+  assert.equal(nodeIds[9], "n0");
+  assert.deepEqual(new Set(nodeIds), new Set(before.map(node => node.id)));
+  assert.deepEqual(nodes[0].available, { CPU: 2, GPU: 0 });
+  for (const node of nodes.slice(1)) assert.equal(node.available.CPU, node.resources.CPU - 2);
+  await group.remove();
+  assert.deepEqual((await ray.state()).nodes, before);
+});
+
+test("STRICT_SPREAD can move multiple new bundles while keeping surviving assignments fixed", () => {
+  const nodes = [
+    { id: "fixed", available: { GPU: 1 } },
+    { id: "a", available: { CPU: 2, GPU: 0.5 } },
+    { id: "b", available: { CPU: 2, custom: 1 } },
+    { id: "c", available: { custom: 1 } },
+  ];
+  const bundles = [{ CPU: 2 }, { CPU: 1 }, { custom: 1 }, { GPU: 0.5 }];
+  const fixed = [undefined, "fixed", undefined, undefined];
+  assert.deepEqual(placeBundles(bundles, nodes, fixed, "STRICT_SPREAD"), ["b", "fixed", "c", "a"]);
+  assert.deepEqual(fixed, [undefined, "fixed", undefined, undefined]);
+});
+
+test("STRICT_SPREAD rejects competing bundles without reserving any resources", () => {
+  const nodes = [
+    { id: "a", available: { CPU: 2, GPU: 2 } },
+    { id: "b", available: { CPU: 2 } },
+    { id: "c", available: { CPU: 2 } },
+  ];
+  const before = structuredClone(nodes);
+  const bundles = [{ CPU: 2 }, { GPU: 1 }, { GPU: 1 }];
+  assert.equal(placeBundles(bundles, nodes, bundles.map(() => undefined), "STRICT_SPREAD"), undefined);
+  assert.deepEqual(nodes, before);
+});
 
 test("placement groups reserve bundles atomically and release them on removal", async () => {
   const ray = await init({ modules, numCpus: 2, resources: { custom: 1 } });
