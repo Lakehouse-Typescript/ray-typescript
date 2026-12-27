@@ -57,17 +57,25 @@ export function sortBlocks(key: string, descending: boolean, ...blocks: unknown[
   return blocks.flat().sort((a, b) => {
     const left = field(a, key);
     const right = field(b, key);
+    // Missing keys compare equal. NaNs sort after all other numbers.
     const comparison = left === right ? 0
-      : left === null || left === undefined ? -1
-      : right === null || right === undefined ? 1
-      : left < right ? -1 : 1;
+      : left == null ? (right == null ? 0 : -1)
+      : right == null ? 1
+      : Number.isNaN(left) ? (Number.isNaN(right) ? 0 : 1)
+      : Number.isNaN(right) ? -1
+      : left < right ? -1 : left > right ? 1 : 0;
     return descending ? -comparison : comparison;
   });
 }
 
+// A power of two leaves room for every element of a JS array without
+// rounding normal inputs when we need to recover an overflowing mean.
+const meanScale = 2 ** 32;
+
 interface NumericStats {
   count: number;
   sum: number;
+  scaledSum?: number;
   min: number;
   max: number;
 }
@@ -97,7 +105,12 @@ export function aggregateBlocks(key: string, aggregations: Record<string, Aggreg
         if (typeof cell !== "number") continue;
         const stats = group.stats[index]!;
         stats.count++;
+        const previous = stats.sum;
         stats.sum += cell;
+        if (!Number.isFinite(stats.sum)) {
+          // Preserve the ordinary sum, including its Infinity/NaN semantics.
+          stats.scaledSum = (stats.scaledSum ?? previous / meanScale) + cell / meanScale;
+        }
         stats.min = Math.min(stats.min, cell);
         stats.max = Math.max(stats.max, cell);
       }
@@ -112,7 +125,11 @@ export function aggregateBlocks(key: string, aggregations: Record<string, Aggreg
       let output: number | null = group.count;
       if (aggregation.op !== "count") {
         const stats = group.stats[indices.get(aggregation.column)!]!;
-        output = !stats.count ? null : aggregation.op === "mean" ? stats.sum / stats.count : stats[aggregation.op];
+        if (!stats.count) output = null;
+        else if (aggregation.op !== "mean") output = stats[aggregation.op];
+        else output = stats.scaledSum === undefined
+          ? stats.sum / stats.count
+          : (stats.scaledSum / stats.count) * meanScale;
       }
       Object.defineProperty(result, name, { value: output, enumerable: true, writable: true, configurable: true });
     }

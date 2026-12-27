@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aggregateBlocks, applyBlock } from "../dist/data-ops.js";
+import { aggregateBlocks, applyBlock, sortBlocks } from "../dist/data-ops.js";
 import { setWorkerModules } from "../dist/module-registry.js";
 
 setWorkerModules({ work: new URL("./fixtures/workloads.mjs", import.meta.url).href });
@@ -39,4 +39,21 @@ test("aggregation keeps special output names and numeric edge cases", () => {
     { g: 2, ["__proto__"]: 1, low: NaN, high: NaN, total: NaN },
   ]);
   assert.throws(() => aggregateBlocks("g", { g: { op: "count" } }, [{ g: 1 }]), /conflicts/);
+});
+
+test("sort keeps missing and NaN keys stable and orders numbers between them", () => {
+  const rows = [2, NaN, 1, null, undefined, NaN, Infinity, -Infinity].map((x, i) => ({ x, i }));
+  const order = (desc) => sortBlocks("x", desc, rows.slice(0, 3), rows.slice(3)).map((row) => row.i);
+  assert.deepEqual(order(false), [3, 4, 7, 2, 0, 6, 1, 5]);
+  assert.deepEqual(order(true), [1, 5, 6, 0, 2, 7, 3, 4]);
+});
+
+test("an overflowing sum does not invalidate a finite group mean", () => {
+  const ops = { mean: { op: "mean", column: "x" }, total: { op: "sum", column: "x" } };
+  const rows = (x) => [{ g: 1, x }, { g: 1, x }];
+  assert.equal(aggregateBlocks("g", ops, rows(1e308))[0].mean, 1e308);
+  assert.equal(aggregateBlocks("g", ops, rows(Number.MAX_VALUE))[0].mean, Number.MAX_VALUE);
+  assert.deepEqual(aggregateBlocks("g", ops, rows(1e308), rows(-1e308)), [{ g: 1, mean: 0, total: Infinity }]);
+  assert.equal(aggregateBlocks("g", ops, rows(Infinity))[0].mean, Infinity);
+  assert.ok(Number.isNaN(aggregateBlocks("g", ops, rows(Infinity), rows(-Infinity))[0].mean));
 });
