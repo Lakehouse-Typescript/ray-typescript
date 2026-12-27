@@ -151,33 +151,55 @@ export async function readJsonLinesBlock(path: string): Promise<unknown[]> {
   return text.replace(/^\uFEFF/, "").split(/\r?\n/).filter((line) => line.trim()).map((line) => JSON.parse(line) as unknown);
 }
 
-export function parseCsv(text: string): string[][] {
-  const rows: string[][] = [];
+function scanCsv(text: string, emit: (row: string[]) => void): void {
   let row: string[] = [];
+  let start = 0;
+  let rowStart = 0;
   let cell = "";
   let quoted = false;
   for (let index = 0; index < text.length; index++) {
-    const char = text[index]!;
-    if (quoted) {
-      if (char === '"' && text[index + 1] === '"') { cell += '"'; index++; }
-      else if (char === '"') quoted = false;
-      else cell += char;
-    } else if (char === '"' && cell === "") quoted = true;
-    else if (char === ",") { row.push(cell); cell = ""; }
-    else if (char === "\n" || char === "\r") {
-      if (char === "\r" && text[index + 1] === "\n") index++;
-      row.push(cell); rows.push(row); row = []; cell = "";
-    } else cell += char;
+    const char = text[index];
+    // Copy contiguous spans, including commas and line breaks inside quotes.
+    if (char === '"') {
+      if (quoted) {
+        cell += text.slice(start, index);
+        if (text[index + 1] === '"') { cell += '"'; index++; }
+        else quoted = false;
+        start = index + 1;
+      } else if (index === start && !cell) {
+        quoted = true;
+        start = index + 1;
+      }
+    } else if (!quoted && (char === "," || char === "\n" || char === "\r")) {
+      row.push(cell + text.slice(start, index));
+      cell = "";
+      if (char !== ",") {
+        if (char === "\r" && text[index + 1] === "\n") index++;
+        emit(row);
+        row = [];
+        rowStart = index + 1;
+      }
+      start = index + 1;
+    }
   }
   if (quoted) throw new InvalidArgumentError("Unclosed CSV field");
-  if (cell || row.length) { row.push(cell); rows.push(row); }
+  if (rowStart < text.length) { row.push(cell + text.slice(start)); emit(row); }
+}
+
+export function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  scanCsv(text, (row) => rows.push(row));
   return rows;
 }
 
 export async function readCsvBlock(path: string): Promise<Record<string, string>[]> {
-  const [header, ...rows] = parseCsv((await readText(path)).replace(/^\uFEFF/, ""));
-  if (!header) return [];
-  return rows.map((row) => Object.fromEntries(header.map((name, index) => [name, row[index] ?? ""])));
+  let header: string[] | undefined;
+  const rows: Record<string, string>[] = [];
+  scanCsv((await readText(path)).replace(/^\uFEFF/, ""), (row) => {
+    if (!header) header = row;
+    else rows.push(Object.fromEntries(header.map((name, index) => [name, row[index] ?? ""])));
+  });
+  return rows;
 }
 
 export async function readParquetBlock(path: string, columns?: string[]): Promise<Record<string, unknown>[]> {

@@ -59,6 +59,8 @@ test("datasets read and write JSON lines, CSV and Parquet", async () => {
       assert.deepEqual(await readCsv(ray, csv).takeAll(), [
         { name: "User01, A", value: "1" }, { name: 'User17 "L"', value: "2" },
       ]);
+      await writeFile(csv, '\uFEFFname\r\n"first\nline"\r\n""');
+      assert.deepEqual(await readCsv(ray, csv).takeAll(), [{ name: "first\nline" }, { name: "" }]);
       const files = await data.writeParquet(join(directory, "parquet"), { name: "STRING", value: "INT32" });
       assert.deepEqual(await readParquet(ray, files).takeAll(), rows);
       assert.deepEqual(await readParquet(ray, files, { columns: ["name"] }).takeAll(), [{ name: "User01" }, { name: "User17" }]);

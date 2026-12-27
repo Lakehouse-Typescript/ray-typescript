@@ -4,7 +4,7 @@ Run parallel tasks, stateful actors, and distributed data processing across Node
 
 Node.js 22.15.0+ · [`ray-typescript` on npm][lh-pkg] · [Ecosystem][lh-hub]
 
-[Quick start](#getting-started) · [Features](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/FEATURES.md) · [Cluster deployment](#cluster-deployment) · [Development](#development) · [License](LICENSE)
+[Quick start](#getting-started) · [Actors](#actors) · [Data](#data) · [Features](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/FEATURES.md) · [Cluster deployment](#cluster-deployment) · [Development](#development) · [License](LICENSE)
 
 ## Getting started
 
@@ -16,7 +16,9 @@ Install the package in an empty directory with Node.js 22.15 or later.
 npm install ray-typescript
 ```
 
-Save the worker function as `workloads.mts`.
+Create two files in the same directory. The driver resolves the worker
+relative to its own URL, so the pair can move together. Save the worker
+function as `workloads.mts`.
 
 ```ts
 export function square(value: number): number {
@@ -235,7 +237,7 @@ Datasets support `map`, `filter`, `flatMap`, `mapBatches`, `limit`, `repartition
 
 File paths must be accessible to the executing nodes. HTTP URLs are supported by readers. Global sorting and aggregation currently use a single worker, while block transformations and file operations run in parallel.
 
-`aggregateBy` emits groups in first-seen order. `count` includes every row. `sum`, `mean`, `min`, and `max` skip non-numeric values and return `null` when a group has no numbers in that column. The worker keeps running statistics per group and column, so it does not need a second copy of the rows for grouping.
+`aggregateBy` emits groups in first-seen order. `count` includes every row. `sum`, `mean`, `min`, and `max` use numeric values and return `null` for an empty set of numbers. The worker updates statistics per group and column in one pass over the rows.
 
 ## Serve
 
@@ -328,9 +330,9 @@ late result, or `await ray.cancel(ref)` to request task cancellation.
 when the wait ends. This is useful for polling several tasks. The head's
 `maxObjectMemoryBytes` sets a budget for serialized results in memory.
 The head spills the least recently read objects first. Results larger than the
-budget go straight to disk. If the head cannot store a result, the task or
-actor call fails and `get` reports the storage error. The runtime does not
-retry the operation because the worker may already have produced side effects.
+budget go straight to disk. A storage error on the head ends the task or
+actor call and surfaces through `get`. Retry explicitly after checking for
+side effects the worker may already have produced.
 Cancellation also leaves any earlier side effects in place.
 
 ## Resource cleanup

@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aggregateBlocks, applyBlock, sortBlocks } from "../dist/data-ops.js";
+import { aggregateBlocks, applyBlock, parseCsv, sortBlocks } from "../dist/data-ops.js";
 import { setWorkerModules } from "../dist/module-registry.js";
 
 setWorkerModules({ work: new URL("./fixtures/workloads.mjs", import.meta.url).href });
+
+test("CSV retains a final quoted empty row and distinguishes it from a trailing line break", () => {
+  assert.deepEqual(parseCsv(""), []);
+  assert.deepEqual(parseCsv('""'), [[""]]);
+  assert.deepEqual(parseCsv('name\r\n""'), [["name"], [""]]);
+  assert.deepEqual(parseCsv('name\r\n""\r\n'), [["name"], [""]]);
+  assert.deepEqual(parseCsv('a,"two\r\nlines","a ""quote""",\n,,'), [
+    ["a", "two\r\nlines", 'a "quote"', ""], ["", "", ""],
+  ]);
+  assert.throws(() => parseCsv('"unfinished'), /Unclosed CSV field/);
+});
 
 for (const kind of ["flatMap", "mapBatches"]) {
   test(`${kind} appends large results in order without spreading function arguments`, async () => {
