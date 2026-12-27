@@ -85,3 +85,19 @@ export function fromWireError(error: WireError): Error {
   if (error.stack) result.stack = error.stack;
   return result;
 }
+
+/** Match RayError and optionally narrow its code. */
+export function isRayError<
+  Value extends RayError['code'],
+>(
+  error: unknown, code: Value, ...others: Value[]
+): error is RayError & { readonly code: Value };
+export function isRayError(
+  error: unknown, ...codes: RayError['code'][]
+): error is RayError;
+export function isRayError(
+  error: unknown, ...codes: RayError['code'][]
+): error is RayError {
+  return error instanceof RayError &&
+    (codes.length === 0 || codes.includes(error.code));
+}

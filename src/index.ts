@@ -14,3 +14,4 @@ export {
   TaskExecutionError, TaskCancelledError, ActorDiedError, WorkerCrashedError,
   NodeLostError, UnavailableError,
 } from "./errors.js";
+export { isRayError } from "./errors.js";

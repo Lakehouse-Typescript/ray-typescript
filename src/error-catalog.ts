@@ -11,3 +11,4 @@ export {
   WorkerCrashedError,
 } from './errors.js';
 export type { ErrorCode } from './errors.js';
+export { isRayError } from './errors.js';

@@ -340,6 +340,12 @@ Use `await using` with `RayRuntime` to call `close()` on scope exit.
 Keep the runtime in scope through the last result you consume. Cleanup waits for the
 runtime to close.
 
+## Narrow caught errors
+
+Import `isRayError` from `ray-typescript` or `ray-typescript/errors`.
+`isRayError(error, 'GET_TIMEOUT')` narrows `error.code` to `'GET_TIMEOUT'`.
+Pass several values to match any of them, or just `error` to match the class.
+
 ## Development
 
 Build and check the package from a local checkout.
