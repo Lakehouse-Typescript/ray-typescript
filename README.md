@@ -39,13 +39,16 @@ try {
   const task = ray.tasks<Workers>();
   const square = task("demo", "square");
   const input = ray.put(7);
-  console.log(await ray.get(square.remote(input)));
+  const results = [square.remote(input), square.remote(8)];
+  console.log(await ray.get(results));
 } finally {
   await ray.close();
 }
 ```
 
-Run `node --experimental-strip-types square.mts`. It prints `49`.
+Run `node --experimental-strip-types square.mts`. It prints `[ 49, 64 ]`.
+Both tasks are submitted before the driver waits for results. The first
+submission uses an object reference and the second uses a number.
 The module map checks the function name, arguments and result type.
 The worker loads the function from the registered file.
 
