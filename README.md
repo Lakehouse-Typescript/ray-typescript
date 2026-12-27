@@ -351,5 +351,16 @@ npm run demo
 npm test
 ```
 
+### Check large batch transforms
+
+Compare `flatMap` and `mapBatches` on large outputs. The fixtures check row
+order across blocks and keep a finite group mean even when the corresponding
+sum overflows.
+
+```sh
+npm run build
+node --test test/data-ops.test.mjs
+```
+
 [lh-pkg]: https://www.npmjs.com/package/ray-typescript
 [lh-hub]: https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs
