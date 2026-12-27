@@ -126,6 +126,12 @@ test("training retries workers and restores the latest checkpoint", { timeout: 3
   });
 });
 
+test("tuning checks the full trial count before sampling", () => {
+  assert.deepEqual(sampleSpace({}, 2), [{}, {}]);
+  assert.throws(() => sampleSpace({}, 100_001), /100000 trials/);
+  assert.throws(() => sampleSpace({ x: gridSearch(1, 2), y: gridSearch(3, 4) }, 25_001), /100000 trials/);
+});
+
 test("tuning expands grids, records failures and selects the best result", async () => {
   assert.deepEqual(sampleSpace({ x: gridSearch(1, 2), y: gridSearch("a", "b") }, 2).length, 8);
   assert.deepEqual(sampleSpace({ x: uniform(0, 1), y: choice("a", "b"), z: randInt(1, 4), w: logUniform(0.1, 10) }, 3, 7),

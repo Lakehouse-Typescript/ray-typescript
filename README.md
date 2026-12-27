@@ -291,6 +291,10 @@ const results = await new Tuner(ray, {
 console.log(results.getBestResult().config); // { rate: 0.2 }
 ```
 
+To estimate the trial count, multiply the sizes of all `gridSearch` domains
+by `numSamples`. For example, three rates and two samples give six trials.
+The tuner checks the 100,000-trial limit before expanding the grid.
+
 Search domains include `choice`, `gridSearch`, `uniform`, `logUniform`, and `randInt`. A trainable can return a metric or report intermediate metrics and checkpoints through `TrialContext`. The scheduler supports FIFO and asynchronous successive halving through the `scheduler` options.
 
 ## Runtime scope

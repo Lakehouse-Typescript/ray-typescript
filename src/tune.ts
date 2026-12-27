@@ -79,20 +79,25 @@ export function sampleSpace(space: Record<string, unknown>, numSamples = 1, seed
   if (!Number.isSafeInteger(seed)) throw new InvalidArgumentError("seed must be an integer");
   const rng = random(seed);
   const entries = Object.entries(space);
+  // Count the Cartesian product before allocating configs or drawing samples.
+  let trials = numSamples;
+  for (const [, value] of entries) {
+    if (!isDomain(value) || value.kind !== "grid") continue;
+    if (!value.values.length) throw new InvalidArgumentError("Empty grid");
+    trials *= value.values.length;
+  }
+  if (trials > 100_000) throw new InvalidArgumentError("Search exceeds 100000 trials");
   const result: Record<string, unknown>[] = [];
   for (let repeat = 0; repeat < numSamples; repeat++) {
     let configs: Record<string, unknown>[] = [{}];
     for (const [key, value] of entries) {
       if (isDomain(value) && value.kind === "grid") {
-        if (!value.values.length) throw new InvalidArgumentError("Empty grid");
-        if (configs.length * value.values.length + result.length > 100_000) throw new InvalidArgumentError("Search exceeds 100000 trials");
         configs = configs.flatMap((config) => value.values.map((item) => ({ ...config, [key]: item })));
       } else {
         configs = configs.map((config) => ({ ...config, [key]: isDomain(value) ? sample(value, rng) : value }));
       }
-      if (configs.length + result.length > 100_000) throw new InvalidArgumentError("Search exceeds 100000 trials");
     }
-    result.push(...configs);
+    for (const config of configs) result.push(config);
   }
   return result;
 }
