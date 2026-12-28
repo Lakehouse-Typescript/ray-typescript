@@ -72,55 +72,145 @@ export function sortBlocks(key: string, descending: boolean, ...blocks: unknown[
 // rounding normal inputs when we need to recover an overflowing mean.
 const meanScale = 2 ** 32;
 
-interface NumericStats {
-  count: number;
+interface Total {
   sum: number;
   scaledSum?: number;
+}
+
+interface NumericStats extends Total {
+  count: number;
+  magnitude: number;
+  replay?: boolean;
   min: number;
   max: number;
 }
 
-export function aggregateBlocks(key: string, aggregations: Record<string, Aggregate>, ...blocks: unknown[][]): Record<string, unknown>[] {
-  const outputs = Object.entries(aggregations);
+type Groups = Map<unknown, { count: number; stats: NumericStats[] }>;
+type Replay = Map<unknown, { column: string; index: number; total: Total }[]>;
+type Aggregations = Record<string, Aggregate>;
 
-  // Share a single pass over each input column across all requested statistics.
-  const indices = new Map<string, number>();
-  for (const [, aggregation] of outputs) {
-    if (aggregation.op !== "count" && !indices.has(aggregation.column)) indices.set(aggregation.column, indices.size);
+function add(total: Total, cell: number): void {
+  const previous = total.sum;
+  total.sum += cell;
+  if (!Number.isFinite(total.sum)) {
+    // Preserve the ordinary sum, including its Infinity/NaN semantics.
+    total.scaledSum = (total.scaledSum ?? previous / meanScale) + cell / meanScale;
   }
-  const columns = [...indices.keys()];
-  const groups = new Map<unknown, { count: number; stats: NumericStats[] }>();
-  for (const block of blocks) {
-    // Like Array.flat(), skip holes in sparse input blocks.
-    block.forEach((row) => {
-      const value = field(row, key);
-      let group = groups.get(value);
-      if (!group) {
-        group = { count: 0, stats: columns.map(() => ({ count: 0, sum: 0, min: Infinity, max: -Infinity })) };
-        groups.set(value, group);
+}
+
+function columnsOf(aggregations: Aggregations): string[] {
+  const columns = new Set<string>();
+  for (const aggregation of Object.values(aggregations)) {
+    if (aggregation.op !== "count") columns.add(aggregation.column);
+  }
+  return [...columns];
+}
+
+function accumulate(groups: Groups, key: string, columns: string[], block: unknown[]): void {
+  // Like Array.flat(), skip holes in sparse input blocks.
+  block.forEach((row) => {
+    const value = field(row, key);
+    let group = groups.get(value);
+    if (!group) {
+      group = { count: 0, stats: columns.map(() => ({ count: 0, sum: 0, magnitude: 0, min: Infinity, max: -Infinity })) };
+      groups.set(value, group);
+    }
+    group.count++;
+    for (let index = 0; index < columns.length; index++) {
+      const cell = field(row, columns[index]!);
+      if (typeof cell !== "number") continue;
+      const stats = group.stats[index]!;
+      stats.count++;
+      add(stats, cell);
+      stats.magnitude = Number.isSafeInteger(cell) ? stats.magnitude + Math.abs(cell) : Infinity;
+      stats.min = Math.min(stats.min, cell);
+      stats.max = Math.max(stats.max, cell);
+    }
+  });
+}
+
+export function aggregateBlock(key: string, aggregations: Aggregations, block: unknown[]): Groups {
+  const groups: Groups = new Map();
+  accumulate(groups, key, columnsOf(aggregations), block);
+  return groups;
+}
+
+// Object references give each task its own copy. Merge adjacent blocks from left to right
+// so Map insertion order remains the order of first appearance in the dataset.
+export function mergeGroups(first: Groups, ...others: Groups[]): Groups {
+  for (const groups of others) {
+    for (const [value, source] of groups) {
+      const target = first.get(value);
+      if (!target) {
+        first.set(value, source);
+        continue;
       }
-      group.count++;
-      for (let index = 0; index < columns.length; index++) {
-        const cell = field(row, columns[index]!);
-        if (typeof cell !== "number") continue;
-        const stats = group.stats[index]!;
-        stats.count++;
-        const previous = stats.sum;
-        stats.sum += cell;
-        if (!Number.isFinite(stats.sum)) {
-          // Preserve the ordinary sum, including its Infinity/NaN semantics.
-          stats.scaledSum = (stats.scaledSum ?? previous / meanScale) + cell / meanScale;
+      target.count += source.count;
+      source.stats.forEach((right, i) => {
+        if (!right.count) return;
+        const left = target.stats[i]!;
+        if (!left.count) {
+          target.stats[i] = right;
+          return;
         }
-        stats.min = Math.min(stats.min, cell);
-        stats.max = Math.max(stats.max, cell);
-      }
+        left.count += right.count;
+        left.min = Math.min(left.min, right.min);
+        left.max = Math.max(left.max, right.max);
+        left.magnitude += right.magnitude;
+        // Reassociation is exact if every prefix fits in the safe integer range.
+        if (Number.isSafeInteger(left.magnitude)) left.sum += right.sum;
+        else left.replay = true;
+      });
+    }
+  }
+  return first;
+}
+
+export function orderedTotals(groups: Groups, aggregations: Aggregations): Replay {
+  const sums = new Set<string>();
+  for (const a of Object.values(aggregations)) {
+    if (a.op === "sum" || a.op === "mean") sums.add(a.column);
+  }
+  const columns = columnsOf(aggregations);
+  const replay: Replay = new Map();
+  for (const [value, group] of groups) {
+    group.stats.forEach((stats, index) => {
+      const column = columns[index]!;
+      if (!stats.replay || !sums.has(column)) return;
+      if (!replay.has(value)) replay.set(value, []);
+      replay.get(value)!.push({ column, index, total: { sum: 0 } });
     });
   }
+  return replay;
+}
 
+export function hasTotals(replay: Replay): boolean { return replay.size > 0; }
+
+// For order-sensitive sums, move only the running totals between block tasks.
+export function addOrderedBlock(key: string, replay: Replay, block: unknown[]): Replay {
+  block.forEach((row) => {
+    const entries = replay.get(field(row, key));
+    if (!entries) return;
+    for (const { column, total } of entries) {
+      const cell = field(row, column);
+      if (typeof cell === "number") add(total, cell);
+    }
+  });
+  return replay;
+}
+
+export function finishGroups(key: string, aggregations: Aggregations, groups: Groups, replay?: Replay): Record<string, unknown>[] {
   if (!groups.size) return [];
+  const outputs = Object.entries(aggregations);
   if (outputs.some(([name]) => name === key)) throw new InvalidArgumentError("Aggregation name conflicts with the group key");
+  const indices = new Map(columnsOf(aggregations).map((name, index) => [name, index]));
   return Array.from(groups, ([value, group]) => {
     const result: Record<string, unknown> = { [key]: value };
+    for (const entry of replay?.get(value) ?? []) {
+      const stats = group.stats[entry.index]!;
+      delete stats.scaledSum;
+      Object.assign(stats, entry.total);
+    }
     for (const [name, aggregation] of outputs) {
       let output: number | null = group.count;
       if (aggregation.op !== "count") {
@@ -135,6 +225,13 @@ export function aggregateBlocks(key: string, aggregations: Record<string, Aggreg
     }
     return result;
   });
+}
+
+export function aggregateBlocks(key: string, aggregations: Aggregations, ...blocks: unknown[][]): Record<string, unknown>[] {
+  const groups: Groups = new Map();
+  const columns = columnsOf(aggregations);
+  for (const block of blocks) accumulate(groups, key, columns, block);
+  return finishGroups(key, aggregations, groups);
 }
 
 async function readText(path: string): Promise<string> {

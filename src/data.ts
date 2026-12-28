@@ -118,6 +118,29 @@ export class Dataset<T> {
     return result;
   }
 
+  private async grouped(blocks: Block[], key: string, aggregations: Record<string, Aggregate>): Promise<Block> {
+    if (blocks.length < 2) return this.task("aggregateBlocks").remote(key, aggregations, ...blocks);
+    let level = blocks.map(block => this.task("aggregateBlock").remote(key, aggregations, block));
+    const fanIn = 8;
+    while (level.length > 1) {
+      const next = [];
+      for (let start = 0; start < level.length; start += fanIn) {
+        const inputs = level.slice(start, start + fanIn);
+        next.push(inputs.length === 1 ? inputs[0]! : this.task("mergeGroups").remote(...inputs));
+      }
+      level = next;
+    }
+    const groups = level[0]!;
+    if (Object.values(aggregations).some(a => a.op === "sum" || a.op === "mean")) {
+      let totals = this.task("orderedTotals").remote(groups, aggregations);
+      if (await this.ray.get(this.task("hasTotals").remote(totals))) {
+        for (const block of blocks) totals = this.task("addOrderedBlock").remote(key, totals, block);
+        return this.task("finishGroups").remote(key, aggregations, groups, totals);
+      }
+    }
+    return this.task("finishGroups").remote(key, aggregations, groups);
+  }
+
   private blocks(): Promise<Block[]> {
     this.materialized ??= (async () => {
       let blocks = await this.source();
@@ -138,7 +161,7 @@ export class Dataset<T> {
         else if (step.kind === "sort") {
           blocks = [this.task("sortBlocks").remote(step.key, step.descending, ...blocks)];
         } else if (step.kind === "aggregate") {
-          blocks = [this.task("aggregateBlocks").remote(step.key, step.aggregations, ...blocks)];
+          blocks = [await this.grouped(blocks, step.key, step.aggregations)];
         }
       }
       flush();

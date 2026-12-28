@@ -185,9 +185,9 @@ console.log(rows.map(row => row.value)); // [2, 4]
 
 Datasets support `map`, `filter`, `flatMap`, `mapBatches`, `limit`, `repartition`, `union`, `sort`, and `aggregateBy`. Actions include `count`, `take`, `takeAll`, `iterBatches`, and `materialize`. JSON Lines, CSV, and Parquet readers are available. JSON Lines and Parquet writers produce one file per block.
 
-File paths must be accessible to the executing nodes. HTTP URLs are supported by readers. Global sorting and aggregation currently use a single worker, while block transformations and file operations run in parallel.
+File paths must be accessible to the executing nodes. HTTP URLs are supported by readers. Global sorting uses one worker. Block transformations, grouped statistics and file operations run across workers.
 
-`aggregateBy` emits groups in first-seen order. `count` includes every row. `sum`, `mean`, `min`, and `max` use numeric values and return `null` for an empty set of numbers. The worker updates statistics per group and column in one pass over the rows.
+`aggregateBy` emits groups in first-seen order. `count` includes every row. `sum`, `mean`, `min`, and `max` use numeric values and return `null` for an empty set of numbers. Each input block produces group summaries. Workers merge up to eight summaries at a time in block order. For sums and means with fractional or very large values spanning blocks, a second pass carries running totals from block to block to preserve JavaScript addition order and overflow behavior.
 
 ## Serve
 
