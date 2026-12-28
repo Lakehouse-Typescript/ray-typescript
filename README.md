@@ -2,9 +2,11 @@
 
 Run functions in parallel across Node.js workers and keep state in actors. Start on two local CPUs, then deploy the same worker modules to a cluster using the Ray TypeScript protocol.
 
-Node.js 22.15+ · [`ray-typescript` on npm](https://www.npmjs.com/package/ray-typescript) · [Features](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/FEATURES.md) · [Tasks, actors and clusters](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
+Node.js 22.15+ · [`ray-typescript` on npm](https://www.npmjs.com/package/ray-typescript) · [Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/FEATURES.md) · [Tasks, actors and clusters](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
 
-## Getting started
+<a id="getting-started"></a>
+
+## Quick start
 
 Install the package in an empty directory.
 
