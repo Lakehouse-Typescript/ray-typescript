@@ -187,7 +187,9 @@ Datasets support `map`, `filter`, `flatMap`, `mapBatches`, `limit`, `repartition
 
 File paths must be accessible to the executing nodes. HTTP URLs are supported by readers. Global sorting uses one worker. Block transformations, grouped statistics and file operations run across workers.
 
-`aggregateBy` emits groups in first-seen order. `count` includes every row. `sum`, `mean`, `min`, and `max` use numeric values and return `null` for an empty set of numbers. Each input block produces group summaries. Workers merge up to eight summaries at a time in block order. For sums and means with fractional or very large values spanning blocks, a second pass carries running totals from block to block to preserve JavaScript addition order and overflow behavior.
+`aggregateBy` emits groups in first-seen order. Across workers, dates group by timestamp and `Buffer` and `Uint8Array` keys group by their bytes. Arrays compare by position and plain records compare by field name and value, including nested keys. The first matching key supplies the output value. Use acyclic keys with valid dates. Text, bytes, numbers and bigints each form distinct groups.
+
+`count` includes every row. `sum`, `mean`, `min`, and `max` use numeric values and return `null` for an empty set of numbers. Each input block produces group summaries. Workers merge up to eight summaries at a time in block order. For sums and means with fractional or very large values spanning blocks, a second pass carries running totals from block to block to preserve JavaScript addition order and overflow behavior.
 
 ## Serve
 

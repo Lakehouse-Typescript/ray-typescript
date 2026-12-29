@@ -50,7 +50,7 @@ export function concatBlocks(...blocks: unknown[][]): unknown[] { return blocks.
 
 function field(row: unknown, key: string): unknown {
   if (!row || typeof row !== "object") throw new InvalidArgumentError("Expected object rows");
-  return (row as Record<string, unknown>)[key];
+  return Object.hasOwn(row, key) ? (row as Record<string, unknown>)[key] : undefined;
 }
 
 export function sortBlocks(key: string, descending: boolean, ...blocks: unknown[][]): unknown[] {
@@ -85,7 +85,54 @@ interface NumericStats extends Total {
   max: number;
 }
 
-type Groups = Map<unknown, { count: number; stats: NumericStats[] }>;
+// Workers get separate copies of each block. Group and replay by the same
+// value key, then return the original key from the first matching row.
+function groupKey(value: unknown): unknown {
+  // Encoded values always start with [". Escape literal strings that could
+  // occupy that namespace while leaving ordinary scalar Map keys untouched.
+  if (typeof value === "string") return value.startsWith("[") ? "[" + value : value;
+  if (value === null || typeof value !== "object") return value;
+  if (value instanceof Uint8Array) return JSON.stringify(["bytes", Buffer.from(value).toString("base64")]);
+  if (value instanceof Date && Number.isFinite(value.getTime())) return JSON.stringify(["date", value.getTime()]);
+  return compositeKey(value);
+}
+
+function compositeKey(root: object): string {
+  // Number subtrees in a deterministic traversal. Repeated children cost one
+  // reference each, whether they arrived as shared objects or separate copies.
+  const seen = new Map<object, number>();
+  const nodes = new Map<string, number>();
+  function visit(value: unknown): unknown {
+    if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+    if (typeof value === "number") return Number.isFinite(value) ? value : ["number", String(value)];
+    if (typeof value === "bigint") return ["bigint", String(value)];
+    if (value === undefined) return ["undefined"];
+    if (typeof value !== "object") throw new InvalidArgumentError("Unsupported group key");
+    const prior = seen.get(value);
+    if (prior === -1) throw new InvalidArgumentError("Cyclic group key");
+    if (prior !== undefined) return ["ref", prior];
+    seen.set(value, -1);
+
+    let node: unknown[];
+    if (value instanceof Uint8Array) node = ["bytes", Buffer.from(value).toString("base64")];
+    else if (value instanceof Date && Number.isFinite(value.getTime())) node = ["date", value.getTime()];
+    else if (Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null) {
+      const fields = Object.keys(value).sort().map(name => [name, visit((value as Record<string, unknown>)[name])]);
+      node = Array.isArray(value) ? ["array", value.length, fields] : ["record", fields];
+    } else {
+      throw new InvalidArgumentError("Expected scalar, binary, date, array or record group keys");
+    }
+    const encoded = JSON.stringify(node);
+    const index = nodes.get(encoded) ?? nodes.size;
+    nodes.set(encoded, index);
+    seen.set(value, index);
+    return ["ref", index];
+  }
+  visit(root);
+  return JSON.stringify(["key", ...nodes.keys()]);
+}
+
+type Groups = Map<unknown, { value: unknown; count: number; stats: NumericStats[] }>;
 type Replay = Map<unknown, { column: string; index: number; total: Total }[]>;
 type Aggregations = Record<string, Aggregate>;
 
@@ -110,10 +157,11 @@ function accumulate(groups: Groups, key: string, columns: string[], block: unkno
   // Like Array.flat(), skip holes in sparse input blocks.
   block.forEach((row) => {
     const value = field(row, key);
-    let group = groups.get(value);
+    const id = groupKey(value);
+    let group = groups.get(id);
     if (!group) {
-      group = { count: 0, stats: columns.map(() => ({ count: 0, sum: 0, magnitude: 0, min: Infinity, max: -Infinity })) };
-      groups.set(value, group);
+      group = { value, count: 0, stats: columns.map(() => ({ count: 0, sum: 0, magnitude: 0, min: Infinity, max: -Infinity })) };
+      groups.set(id, group);
     }
     group.count++;
     for (let index = 0; index < columns.length; index++) {
@@ -189,7 +237,7 @@ export function hasTotals(replay: Replay): boolean { return replay.size > 0; }
 // For order-sensitive sums, move only the running totals between block tasks.
 export function addOrderedBlock(key: string, replay: Replay, block: unknown[]): Replay {
   block.forEach((row) => {
-    const entries = replay.get(field(row, key));
+    const entries = replay.get(groupKey(field(row, key)));
     if (!entries) return;
     for (const { column, total } of entries) {
       const cell = field(row, column);
@@ -204,9 +252,9 @@ export function finishGroups(key: string, aggregations: Aggregations, groups: Gr
   const outputs = Object.entries(aggregations);
   if (outputs.some(([name]) => name === key)) throw new InvalidArgumentError("Aggregation name conflicts with the group key");
   const indices = new Map(columnsOf(aggregations).map((name, index) => [name, index]));
-  return Array.from(groups, ([value, group]) => {
-    const result: Record<string, unknown> = { [key]: value };
-    for (const entry of replay?.get(value) ?? []) {
+  return Array.from(groups, ([id, group]) => {
+    const result: Record<string, unknown> = { [key]: group.value };
+    for (const entry of replay?.get(id) ?? []) {
       const stats = group.stats[entry.index]!;
       delete stats.scaledSum;
       Object.assign(stats, entry.total);
