@@ -7,6 +7,15 @@ import type {
   ActorCreation, ActorInvocation, ExecutionResult, TaskInvocation,
 } from "./protocol.js";
 
+// The driver may run from stdin or --eval. Both worker entry points are files.
+function fileWorkerOptions() {
+  const args = process.execArgv;
+  if (!args.some(arg => /^--input[-_]type(?:=|$)/.test(arg))) return {};
+  const execArgv = args.filter((arg, i) =>
+    !/^--input[-_]type(?:=|$)/.test(arg) && !/^--input[-_]type$/.test(args[i - 1] ?? ""));
+  return { execArgv };
+}
+
 export type ModuleMap = Record<string, string | URL>;
 
 export function normalizeModules(modules: ModuleMap = {}): Record<string, string> {
@@ -49,6 +58,7 @@ class ActorProcess {
   constructor(modules: Record<string, string>, creation: ActorCreation, connection?: WorkerConnection) {
     this.ready = new Promise((resolveReady) => { this.resolveReady = resolveReady; });
     this.worker = new Worker(new URL("./worker.js", import.meta.url), {
+      ...fileWorkerOptions(),
       workerData: { mode: "actor", modules, creation, connection },
     });
     this.worker.on("message", (message: { type: string; id?: string; result: ExecutionResult }) => {
@@ -114,6 +124,7 @@ export class ExecutionNode implements Executor {
     let worker: Worker;
     try {
       worker = new Worker(new URL("./worker.js", import.meta.url), {
+        ...fileWorkerOptions(),
         workerData: { mode: "task", modules: this.modules, invocation, connection: this.connection },
       });
     } catch (error) {

@@ -1,11 +1,15 @@
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { BasicType } from "hyparquet-writer";
 import type { RayRuntime } from "./client.js";
 import type { ObjectRef } from "./object-ref.js";
 import type { Aggregate, DataStep } from "./data-ops.js";
 import { InvalidArgumentError } from "./errors.js";
+import { numpyBlocks, numpyBatches, packRows, type NumpyBatch, type NumpyRow, type NumpyView } from "./numpy.js";
+import { parquetColumns, type ParquetBlockSummary } from "./parquet-schema.js";
 
 export type { Aggregate } from "./data-ops.js";
+export type { NumpyBatch, NumpyRow, NumpyView } from "./numpy.js";
 
 type Step = DataStep
   | { kind: "limit"; count: number }
@@ -14,7 +18,7 @@ type Step = DataStep
   | { kind: "aggregate"; key: string; aggregations: Record<string, Aggregate> };
 
 type Block = ObjectRef<unknown[]>;
-type Source = () => Promise<Block[]>;
+type Source = (() => Promise<Block[]>) | { numpy: ObjectRef<NumpyBatch>[] };
 
 function positiveInteger(value: number, name: string, allowZero = false): void {
   if (!Number.isSafeInteger(value) || value < (allowZero ? 0 : 1)) {
@@ -143,11 +147,13 @@ export class Dataset<T> {
 
   private blocks(): Promise<Block[]> {
     this.materialized ??= (async () => {
-      let blocks = await this.source();
+      let blocks = typeof this.source === "function" ? await this.source() : [];
+      let matrices = typeof this.source === "function" ? undefined : this.source.numpy;
       let transforms: DataStep[] = [];
       const flush = (): void => {
-        if (!transforms.length) return;
-        blocks = blocks.map((block) => this.task("applyBlock").remote(block, transforms));
+        if (!matrices && !transforms.length) return;
+        blocks = (matrices ?? blocks).map((block) => this.task("applyBlock").remote(block, transforms));
+        matrices = undefined;
         transforms = [];
       };
       for (const step of this.steps) {
@@ -194,6 +200,26 @@ export class Dataset<T> {
     if (batch.length) yield batch;
   }
 
+  /** Stream independent, row-major typed matrices in dataset order. */
+  async *iterNumpyBatches(batchSize = 1024): AsyncGenerator<NumpyBatch> {
+    positiveInteger(batchSize, "batchSize");
+    if (typeof this.source !== "function" && !this.steps.length) {
+      const refs = this.source.numpy;
+      const ray = this.ray;
+      async function* partitions() {
+        for (const ref of refs) yield await ray.get(ref);
+      }
+      yield* numpyBatches(partitions(), batchSize);
+      return;
+    }
+    let first: NumpyRow | undefined;
+    for await (const rows of this.iterBatches(batchSize)) {
+      const batch = packRows(rows, first);
+      first ??= rows[0] as NumpyRow;
+      yield batch;
+    }
+  }
+
   async writeJsonLines(directory: string): Promise<string[]> {
     const blocks = await this.blocks();
     return this.ray.get(blocks.map((block, index) => this.task("writeJsonLinesBlock").remote(
@@ -202,12 +228,42 @@ export class Dataset<T> {
   }
 
   async writeParquet(directory: string, types: Record<string, BasicType> = {}): Promise<string[]> {
+    const overrides = new Map(Object.entries(types));
     const blocks = await this.blocks();
-    const lengths = await this.lengths(blocks);
-    return this.ray.get(blocks.flatMap((block, index) => lengths[index] ? [this.task("writeParquetBlock").remote(
-      block, join(directory, `part-${String(index).padStart(5, "0")}.parquet`), types,
-    )] : []));
+    const summaries: ParquetBlockSummary[] = await this.ray.get(blocks.map(block =>
+      this.task("parquetBlockSummary").remote(block, overrides)));
+    const columns = parquetColumns(summaries, overrides);
+    const parts = blocks.flatMap((block, index) => summaries[index]!.length ? [{
+      block, path: join(directory, `part-${String(index).padStart(5, "0")}.parquet`),
+    }] : []);
+    if (!parts.length) return [];
+    const writeId = randomUUID();
+    const paths = parts.map(part => part.path);
+    const writes = parts.map(({ block, path }) =>
+      this.task("writeParquetBlock").remote(block, path, columns, writeId));
+    const finish = (publish: boolean) =>
+      this.ray.get(this.task("finishParquetWrite").remote(paths, writeId, publish));
+    try {
+      await this.ray.get(writes);
+    } catch (error) {
+      // A batch get fails early. Drain sibling writers before removing their temporary files.
+      await Promise.allSettled(writes.map(write => this.ray.get(write)));
+      await finish(false).catch(() => {});
+      throw error;
+    }
+    await finish(true);
+    return paths;
   }
+}
+
+/** Store a rank-two numeric matrix as ordered partitions, with one typed array per logical row. */
+export function fromNumpy<T extends NumpyRow>(
+  ray: RayRuntime, matrix: NumpyView<T>, options: { parallelism?: number } = {},
+): Dataset<T> {
+  const parallelism = options.parallelism ?? 8;
+  positiveInteger(parallelism, "parallelism");
+  const numpy = Array.from(numpyBlocks(matrix, parallelism), block => ray.put(block));
+  return new Dataset<T>(ray, { numpy });
 }
 
 export function fromItems<T>(ray: RayRuntime, items: readonly T[], options: { parallelism?: number } = {}): Dataset<T> {

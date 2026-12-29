@@ -23,12 +23,15 @@ const help = `Usage:
                 [--num-cpus N] [--num-gpus N] [--resources JSON]
   ${cliName} status --address URL
 
-Set RAY_TOKEN to the shared cluster token. Module files are listed in a JSON
-object mapping module names to paths relative to the manifest.
+Set RAY_TOKEN to a shared token of at least 24 characters. Module files
+are listed in a JSON object mapping module names to paths relative to the manifest.
 
 Options:
   -h, --help  Show this help
-  --version   Print the version`;
+  --version   Print the version
+
+Example:
+  ${cliName} head --host 127.0.0.1 --port 6379 --num-cpus 2`;
 
 type Flags = Record<string, string | true>;
 

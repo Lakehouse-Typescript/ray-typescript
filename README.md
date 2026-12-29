@@ -1,6 +1,6 @@
-# Ray TypeScript — Parallel tasks and distributed actors in Node.js
+# Ray TypeScript
 
-Run functions in parallel across Node.js workers and keep state in actors. Start on two local CPUs, then deploy the same worker modules to a cluster using the Ray TypeScript protocol.
+Run tasks in parallel on Node.js workers. An actor can keep a running count across calls. The same worker modules run locally or on a cluster that uses the Ray TypeScript protocol.
 
 Node.js 22.15+ · [`ray-typescript` on npm](https://www.npmjs.com/package/ray-typescript) · [Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/FEATURES.md) · [Tasks, actors and clusters](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
 
@@ -8,7 +8,7 @@ Node.js 22.15+ · [`ray-typescript` on npm](https://www.npmjs.com/package/ray-ty
 
 ## Quick start
 
-Install the package in an empty directory.
+Start in an empty directory. You’ll need two files, one for the worker and one to submit the tasks.
 
 ```sh
 npm install ray-typescript
@@ -22,7 +22,7 @@ export function square(value: number): number {
 }
 ```
 
-Save the driver as `square.mts` beside it.
+Next to it, create `square.mts`. It starts a local runtime with two CPU slots and submits both tasks before waiting for either result.
 
 ```ts
 import { init } from "ray-typescript";
@@ -44,7 +44,13 @@ try {
 }
 ```
 
-Run `node --experimental-strip-types square.mts`. Both tasks are submitted before `ray.get` waits for them. The output follows input order, `[ 49, 64 ]`.
+Run `square.mts` from that directory.
+
+```sh
+node --experimental-strip-types square.mts
+```
+
+The output is `[ 49, 64 ]`. Even if the second task finishes first, `ray.get` returns the squares in the order you requested them.
 
 ## Run the examples
 

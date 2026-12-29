@@ -124,3 +124,5 @@ export async function raceChildren() {
   try { return await Promise.race([ray.get(blocked), ray.get(fast)]); }
   finally { await ray.cancel(blocked); }
 }
+
+export function workerArguments() { return process.execArgv; }

@@ -1,10 +1,13 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { BasicType } from "hyparquet-writer";
 import { InvalidArgumentError } from "./errors.js";
 import { loadRegisteredExport } from "./module-registry.js";
+import { numpyRows, type NumpyBatch } from "./numpy.js";
+import type { ParquetColumn } from "./parquet-schema.js";
 import type { WorkDefinition } from "./protocol.js";
+
+export { parquetBlockSummary } from "./parquet-schema.js";
 
 export type DataStep =
   | { kind: "map" | "filter" | "flatMap"; definition: WorkDefinition }
@@ -14,8 +17,8 @@ export type Aggregate =
   | { op: "count" }
   | { op: "sum" | "mean" | "min" | "max"; column: string };
 
-export async function applyBlock(block: unknown[], steps: DataStep[]): Promise<unknown[]> {
-  let rows = block;
+export async function applyBlock(block: unknown[] | NumpyBatch, steps: DataStep[]): Promise<unknown[]> {
+  let rows = Array.isArray(block) ? block : numpyRows(block);
   for (const step of steps) {
     const fn = await loadRegisteredExport(step.definition);
     if (step.kind === "mapBatches") {
@@ -348,12 +351,25 @@ export async function readCsvBlock(path: string): Promise<Record<string, string>
 }
 
 export async function readParquetBlock(path: string, columns?: string[]): Promise<Record<string, unknown>[]> {
-  const { asyncBufferFromFile, asyncBufferFromUrl, parquetReadObjects } = await import("hyparquet");
+  const { asyncBufferFromFile, asyncBufferFromUrl, parquetMetadataAsync, parquetRead, parquetReadObjects, parquetSchema } =
+    await import("hyparquet");
   const { compressors } = await import("hyparquet-compressors");
   const file = /^https?:\/\//.test(path)
     ? await asyncBufferFromUrl({ url: path })
     : await asyncBufferFromFile(path.startsWith("file:") ? fileURLToPath(path) : path);
-  return await parquetReadObjects({ file, compressors, ...(columns ? { columns } : {}) }) as Record<string, unknown>[];
+  const metadata = await parquetMetadataAsync(file);
+  // Only annotated string columns are text. Arbitrary bytes can collapse to the same replacement character.
+  const options = { file, metadata, compressors, utf8: false, ...(columns ? { columns } : {}) };
+  if (!metadata.schema.some(field => field.name === "__proto__") || (columns && !columns.includes("__proto__"))) {
+    return await parquetReadObjects(options) as Record<string, unknown>[];
+  }
+  // Build own properties for this column instead of assigning to the inherited setter.
+  const names = columns ?? parquetSchema(metadata).children.map(child => child.element.name);
+  let result: Record<string, unknown>[] = [];
+  await parquetRead({ ...options, rowFormat: "array", onComplete(rows) {
+    result = rows.map(row => Object.fromEntries(names.map((name, i) => [name, row[i]])));
+  } });
+  return result;
 }
 
 export async function writeJsonLinesBlock(rows: unknown[], path: string): Promise<string> {
@@ -362,17 +378,35 @@ export async function writeJsonLinesBlock(rows: unknown[], path: string): Promis
   return path;
 }
 
+function stagedPath(path: string, writeId: string): string {
+  return join(dirname(path), `.${basename(path)}.${writeId}.tmp`);
+}
+
 export async function writeParquetBlock(
-  rows: Record<string, unknown>[], path: string, types: Record<string, BasicType> = {},
-): Promise<string> {
+  rows: Record<string, unknown>[], path: string, columns: ParquetColumn[], writeId: string,
+): Promise<void> {
   const { parquetWriteFile } = await import("hyparquet-writer");
   await mkdir(dirname(path), { recursive: true });
-  const keys = [...new Set(rows.flatMap((row) => Object.keys(row)))];
-  if (!keys.length) throw new InvalidArgumentError("Cannot write an empty Parquet block without a schema");
-  const columnData = keys.map((name) => ({
-    name, data: rows.map((row) => row[name] ?? null),
-    ...(types[name] ? { type: types[name] } : {}),
-  }));
-  parquetWriteFile({ filename: path, columnData });
-  return path;
+  const columnData = columns.map(column => {
+    const data = rows.map(row => field(row, column.name) ?? null);
+    // The writer's dictionary uses Map keys, which equate positive and negative zero.
+    const signedZero = (column.type === "DOUBLE" || column.type === "FLOAT") && data.some(value => Object.is(value, -0));
+    return { ...column, data, ...(signedZero ? { encoding: "PLAIN" as const } : {}) };
+  });
+  parquetWriteFile({ filename: stagedPath(path, writeId), columnData });
+}
+
+// Publish on a worker with access to the shared filesystem, after every block has encoded.
+export async function finishParquetWrite(paths: string[], writeId: string, publish: boolean): Promise<void> {
+  let published = 0;
+  try {
+    if (publish) {
+      for (const path of paths) {
+        await rename(stagedPath(path, writeId), path);
+        published++;
+      }
+    }
+  } finally {
+    for (const path of paths.slice(published)) await rm(stagedPath(path, writeId), { force: true });
+  }
 }

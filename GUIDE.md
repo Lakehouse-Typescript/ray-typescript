@@ -187,9 +187,67 @@ Datasets support `map`, `filter`, `flatMap`, `mapBatches`, `limit`, `repartition
 
 File paths must be accessible to the executing nodes. HTTP URLs are supported by readers. Global sorting uses one worker. Block transformations, grouped statistics and file operations run across workers.
 
+`writeParquet` writes one file per nonempty block. Workers scan each block and send the driver field names, types and counts. Every file uses the same columns in first-seen order, with `null` for missing values. A price column containing `10` in one block and `12.25` in another uses `DOUBLE` in both files. JavaScript integers in the signed 32-bit range use `INT32` when the whole column fits. Wider numbers, fractions and negative zero use `DOUBLE`. Bigints use `INT64`.
+
+Pass per-column types such as `data.writeParquet(directory, { label: "STRING", payload: "BYTE_ARRAY" })` to set the storage format. `readParquet` returns strings for annotated text and `Uint8Array` values for raw binary columns. Workers stage all files on shared storage. Once every block encodes successfully, a worker publishes each file by renaming it. Use a fresh directory for each dataset version and pass the returned file list to readers.
+
 `aggregateBy` emits groups in first-seen order. Across workers, dates group by timestamp and `Buffer` and `Uint8Array` keys group by their bytes. Arrays compare by position and plain records compare by field name and value, including nested keys. The first matching key supplies the output value. Use acyclic keys with valid dates. Text, bytes, numbers and bigints each form distinct groups.
 
 `count` includes every row. `sum`, `mean`, `min`, and `max` use numeric values and return `null` for an empty set of numbers. Each input block produces group summaries. Workers merge up to eight summaries at a time in block order. For sums and means with fractional or very large values spanning blocks, a second pass carries running totals from block to block to preserve JavaScript addition order and overflow behavior.
+
+### Stream numeric matrices
+
+`fromNumpy` snapshots a rank-two matrix when you create the dataset. Pass a
+`numpy-typescript` array, or a view with `data`, `shape` and optional `strides`
+and `offset`. Strides and offsets count elements from the start of the typed
+array. Transposed, reversed and broadcast views follow their logical row
+order. Storage can use `Float32Array`, `Float64Array`, or signed and unsigned
+8, 16 and 32-bit integer arrays.
+
+Save this transformation in `vectors.mjs`. Workers receive a batch of typed
+rows. Each output row can have a new width and precision.
+
+```js
+export function encode(rows) {
+  return rows.map(([x, y]) => Float64Array.of(x, y, x - y));
+}
+```
+
+Save this driver beside the worker module and run it with Node.js.
+
+```js
+import { init } from "ray-typescript";
+import { fromNumpy } from "ray-typescript/data";
+
+const ray = await init({
+  numCpus: 2,
+  modules: { vectors: new URL("./vectors.mjs", import.meta.url) },
+});
+try {
+  const input = {
+    data: Float32Array.of(1, 2, 3, 4, 5, 6),
+    shape: [3, 2],
+    strides: [1, 3],
+  };
+  const embeddings = fromNumpy(ray, input, { parallelism: 2 })
+    .mapBatches("vectors", "encode", 2);
+  for await (const batch of embeddings.iterNumpyBatches(2)) {
+    console.log(batch.shape, batch.data);
+    // [2, 3] Float64Array [1, 4, -3, 2, 5, -3]
+    // [1, 3] Float64Array [3, 6, -3]
+  }
+} finally {
+  await ray.close();
+}
+```
+
+`iterNumpyBatches(batchSize)` yields independent row-major buffers with
+`shape: [rows, columns]` in dataset order. It joins rows across partitions
+and emits a shorter final batch as needed. Keep the same numeric type and
+width across transformed rows. Pass each batch directly to `np.fromView`
+in `numpy-typescript` or `torch.fromView` in `pytorch-typescript`. Iterating
+the source itself reads packed blocks, so you can choose partition sizes
+with `parallelism` and control the output row count with `batchSize`.
 
 ## Serve
 
