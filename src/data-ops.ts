@@ -1,6 +1,5 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { InvalidArgumentError } from "./errors.js";
 import { loadRegisteredExport } from "./module-registry.js";
 import { numpyRows, type NumpyBatch } from "./numpy.js";
@@ -351,25 +350,8 @@ export async function readCsvBlock(path: string): Promise<Record<string, string>
 }
 
 export async function readParquetBlock(path: string, columns?: string[]): Promise<Record<string, unknown>[]> {
-  const { asyncBufferFromFile, asyncBufferFromUrl, parquetMetadataAsync, parquetRead, parquetReadObjects, parquetSchema } =
-    await import("hyparquet");
-  const { compressors } = await import("hyparquet-compressors");
-  const file = /^https?:\/\//.test(path)
-    ? await asyncBufferFromUrl({ url: path })
-    : await asyncBufferFromFile(path.startsWith("file:") ? fileURLToPath(path) : path);
-  const metadata = await parquetMetadataAsync(file);
-  // Only annotated string columns are text. Arbitrary bytes can collapse to the same replacement character.
-  const options = { file, metadata, compressors, utf8: false, ...(columns ? { columns } : {}) };
-  if (!metadata.schema.some(field => field.name === "__proto__") || (columns && !columns.includes("__proto__"))) {
-    return await parquetReadObjects(options) as Record<string, unknown>[];
-  }
-  // Build own properties for this column instead of assigning to the inherited setter.
-  const names = columns ?? parquetSchema(metadata).children.map(child => child.element.name);
-  let result: Record<string, unknown>[] = [];
-  await parquetRead({ ...options, rowFormat: "array", onComplete(rows) {
-    result = rows.map(row => Object.fromEntries(names.map((name, i) => [name, row[i]])));
-  } });
-  return result;
+  const { readBlock } = await import("./parquet-io.js");
+  return readBlock(path, columns);
 }
 
 export async function writeJsonLinesBlock(rows: unknown[], path: string): Promise<string> {
@@ -385,15 +367,9 @@ function stagedPath(path: string, writeId: string): string {
 export async function writeParquetBlock(
   rows: Record<string, unknown>[], path: string, columns: ParquetColumn[], writeId: string,
 ): Promise<void> {
-  const { parquetWriteFile } = await import("hyparquet-writer");
+  const { encodeBlock } = await import("./parquet-write.js");
   await mkdir(dirname(path), { recursive: true });
-  const columnData = columns.map(column => {
-    const data = rows.map(row => field(row, column.name) ?? null);
-    // The writer's dictionary uses Map keys, which equate positive and negative zero.
-    const signedZero = (column.type === "DOUBLE" || column.type === "FLOAT") && data.some(value => Object.is(value, -0));
-    return { ...column, data, ...(signedZero ? { encoding: "PLAIN" as const } : {}) };
-  });
-  parquetWriteFile({ filename: stagedPath(path, writeId), columnData });
+  await writeFile(stagedPath(path, writeId), encodeBlock(rows, columns));
 }
 
 // Publish on a worker with access to the shared filesystem, after every block has encoded.

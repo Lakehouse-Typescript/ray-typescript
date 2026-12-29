@@ -1,5 +1,7 @@
-import type { BasicType } from "hyparquet-writer";
 import { InvalidArgumentError } from "./errors.js";
+
+export type BasicType = "BOOLEAN" | "INT32" | "INT64" | "FLOAT" | "DOUBLE" | "BYTE_ARRAY" | "STRING"
+  | "JSON" | "TIMESTAMP" | "UUID" | "FLOAT16" | "GEOMETRY" | "GEOGRAPHY" | "VARIANT" | "FILE";
 
 type Columns = Map<string, { type: BasicType | undefined; present: number }>;
 

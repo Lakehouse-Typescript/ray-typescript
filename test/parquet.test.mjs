@@ -1,10 +1,12 @@
+import { createServer } from "node:http";
+import { pathToFileURL } from "node:url";
+import { readBlock } from "../dist/parquet-io.js";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { asyncBufferFromFile, parquetMetadataAsync } from "hyparquet";
-import { parquetWriteFile } from "hyparquet-writer";
+import { readParquetLayout, writeParquet } from "parquet-typescript";
 import { init, startHead, startWorker } from "ray-typescript";
 import { fromItems, readParquet } from "ray-typescript/data";
 
@@ -15,7 +17,7 @@ async function directory(t) {
 }
 
 async function schema(path) {
-  const metadata = await parquetMetadataAsync(await asyncBufferFromFile(path));
+  const { metadata } = await readParquetLayout(await readFile(path));
   return metadata.schema.slice(1).map(column => [
     column.name, column.converted_type ?? column.type, column.repetition_type,
   ]);
@@ -98,7 +100,7 @@ test("literal Parquet field names survive projection and absent fields yield nul
   const names = ["__proto__", "constructor", "toString", "hasOwnProperty"];
   const expected = ["first", null].map(value => Object.fromEntries(names.map(name => [name, value])));
   const path = join(dir, "external.parquet");
-  parquetWriteFile({ filename: path, columnData: names.map(name => ({ name, type: "STRING", data: ["first", null] })) });
+  await writeFile(path, writeParquet(names.map(name => ({ name, type: "string" })), expected));
   assert.deepEqual(await readParquet(ray, path).takeAll(), expected);
   assert.deepEqual(await readParquet(ray, path, { columns: ["__proto__"] }).takeAll(),
     [{ ["__proto__"]: "first" }, { ["__proto__"]: null }]);
@@ -129,4 +131,51 @@ test("failed Parquet encoding preserves every prior part and cleans up sibling w
     assert.deepEqual((await readdir(dir)).sort(), ["part-00000.parquet", "part-00001.parquet"]);
   }
   assert.deepEqual(await readParquet(ray, await write([9, 10])).takeAll(), [{ value: 9 }, { value: 10 }]);
+});
+
+test("typed Parquet columns preserve dates, JSON, variants, files and half-precision boundaries", async (t) => {
+  const dir = await directory(t);
+  const ray = await init({ numCpus: 1 });
+  t.after(() => ray.close());
+  const uuid = "f6e31d56-1a52-489e-b056-eaaa79835dd8";
+  const rows = [-0, 2 ** -24, 1 + 2 ** -11, 65504].map((value, i) => ({
+    value, stamp: new Date(i - 2), data: { path: ["β", null, i] }, uuid,
+    v: { count: 9007199254740993n }, file: { inline: Uint8Array.of(12, i) },
+  }));
+  const [path] = await fromItems(ray, rows, { parallelism: 1 }).writeParquet(dir, {
+    value: "FLOAT16", uuid: "UUID", v: "VARIANT", file: "FILE",
+  });
+  const { tree } = await readParquetLayout(await readFile(path));
+  assert.deepEqual(tree.children.map(({ element }) => element.logical_type.type),
+    ["FLOAT16", "TIMESTAMP", "JSON", "UUID", "VARIANT", "FILE"]);
+  const typed = await readParquet(ray, pathToFileURL(path).href).takeAll();
+  assert.deepEqual(typed.map(({ file, ...row }) => ({ ...row, file: { inline: file.inline } })),
+    rows.map((row, i) => ({ ...row, value: i === 2 ? 1 : row.value })));
+});
+
+test("HTTP projections read byte ranges, handle whole files and reject mismatched ranges", async (t) => {
+  const bytes = writeParquet([
+    { name: "id", type: "long" }, { name: "payload", type: "binary" },
+  ], [{ id: 9007199254740993n, payload: new Uint8Array(200000) }], { compression: "uncompressed" });
+  const requests = [];
+  const server = createServer((req, res) => {
+    const range = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? "");
+    if (!range) return res.writeHead(400).end();
+    const start = Number(range[1]), end = Number(range[2]);
+    requests.push([start, end]);
+    if (req.url === "/all") return res.writeHead(200).end(bytes);
+    res.writeHead(206, { "Content-Range": `bytes ${req.url === "/bad" ? start + 1 : start}-${end}/${bytes.length}` });
+    res.end(bytes.subarray(start, end + 1));
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const rows = [{ id: 9007199254740993n }];
+  assert.deepEqual(await readBlock(base + "/project", ["id"]), rows);
+  assert.ok(requests.length > 1);
+  assert.ok(requests.reduce((n, [start, end]) => n + end - start + 1, 0) < bytes.length);
+  requests.length = 0;
+  assert.deepEqual(await readBlock(base + "/all", ["id"]), rows);
+  assert.equal(requests.length, 1);
+  await assert.rejects(readBlock(base + "/bad"), /byte range/);
 });

@@ -3,8 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { gzipSync } from "node:zlib";
-import { parquetWriteFile } from "hyparquet-writer";
+import { writeParquet } from "parquet-typescript";
 import { init } from "../dist/index.js";
 import { fromItems, readCsv, readJsonLines, readParquet } from "../dist/data.js";
 import { Serve } from "../dist/serve.js";
@@ -65,10 +64,9 @@ test("datasets read and write JSON lines, CSV and Parquet", async () => {
       assert.deepEqual(await readParquet(ray, files).takeAll(), rows);
       assert.deepEqual(await readParquet(ray, files, { columns: ["name"] }).takeAll(), [{ name: "User01" }, { name: "User17" }]);
       const compressed = join(directory, "gzip.parquet");
-      parquetWriteFile({ filename: compressed, codec: "GZIP", compressors: { GZIP: gzipSync }, columnData: [
-        { name: "name", type: "STRING", data: ["User01", "User17"] },
-        { name: "value", type: "INT32", data: [1, 2] },
-      ] });
+      await writeFile(compressed, writeParquet([
+        { name: "name", type: "string" }, { name: "value", type: "int" },
+      ], rows, { compression: "gzip" }));
       assert.deepEqual(await readParquet(ray, compressed).takeAll(), rows);
       const nonempty = await data.repartition(4).writeParquet(join(directory, "split"), { name: "STRING", value: "INT32" });
       assert.equal(nonempty.length, 2);
