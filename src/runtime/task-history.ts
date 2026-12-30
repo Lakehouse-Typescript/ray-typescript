@@ -1,5 +1,5 @@
-import { InvalidArgumentError } from "./errors.js";
-import type { TaskState } from "./protocol.js";
+import { InvalidArgumentError } from "../errors.js";
+import type { TaskState } from "../protocol.js";
 
 function snapshot(task: TaskState): TaskState {
   return {

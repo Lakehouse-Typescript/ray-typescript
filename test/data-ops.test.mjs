@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aggregateBlocks, applyBlock, parseCsv, sortBlocks } from "../dist/data-ops.js";
-import { setWorkerModules } from "../dist/module-registry.js";
+import { aggregateBlocks, applyBlock, parseCsv, sortBlocks } from "../dist/workers/data-ops.js";
+import { setWorkerModules } from "../dist/runtime/module-registry.js";
 
 setWorkerModules({ work: new URL("./fixtures/workloads.mjs", import.meta.url).href });
 

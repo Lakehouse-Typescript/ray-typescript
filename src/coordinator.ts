@@ -4,13 +4,13 @@ import {
   ActorDiedError, fromWireError, GetTimeoutError, InvalidArgumentError, NodeLostError,
   ObjectNotFoundError, TaskCancelledError, TaskExecutionError, UnavailableError,
 } from "./errors.js";
-import { ObjectStore, validateTimeout } from "./object-store.js";
-import { PendingTasks } from "./pending-tasks.js";
+import { ObjectStore, validateTimeout } from "./runtime/object-store.js";
+import { PendingTasks } from "./runtime/pending-tasks.js";
 import { placeBundles, validatePlacement } from "./placement.js";
-import { adjust, fits, requiredResources, validateActorOptions, validateTaskOptions } from "./resources.js";
+import { adjust, fits, requiredResources, validateActorOptions, validateTaskOptions } from "./runtime/resources.js";
 import { remoteDispatch } from "./rpc.js";
-import { TaskHistory } from "./task-history.js";
-import type { Executor } from "./execution-node.js";
+import { TaskHistory } from "./runtime/task-history.js";
+import type { Executor } from "./runtime/execution-node.js";
 import type {
   ActorCall, ActorState, ActorSubmission, ClusterState, ExecutionResult, NodeRegistration,
   NodeState, PlacementGroupRequest, PlacementGroupState, PlacementStrategy, Resources, RpcDispatch, RpcMethod, RpcParams, RpcResult, TaskState,

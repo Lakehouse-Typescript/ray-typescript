@@ -1,6 +1,6 @@
-import { InvalidArgumentError } from "./errors.js";
-import { loadRegisteredExport } from "./module-registry.js";
-import type { WorkDefinition } from "./protocol.js";
+import { InvalidArgumentError } from "../errors.js";
+import { loadRegisteredExport } from "../runtime/module-registry.js";
+import type { WorkDefinition } from "../protocol.js";
 
 export class ServeReplica {
   private readonly ready: Promise<{ fn: Function; instance?: object }>;

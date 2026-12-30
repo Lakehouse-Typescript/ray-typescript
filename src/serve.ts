@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import type { ActorHandle, RayRuntime } from "./client.js";
 import type { ObjectRef } from "./object-ref.js";
 import type { ActorOptions } from "./protocol.js";
-import type { ServeReplica } from "./serve-replica.js";
+import type { ServeReplica } from "./workers/serve-replica.js";
 import { InvalidArgumentError, UnavailableError } from "./errors.js";
 import { checkListenToken } from "./rpc.js";
 

@@ -1,7 +1,7 @@
-import { getRuntime } from "./client.js";
-import { InvalidArgumentError } from "./errors.js";
-import { loadRegisteredExport } from "./module-registry.js";
-import type { WorkDefinition } from "./protocol.js";
+import { getRuntime } from "../client.js";
+import { InvalidArgumentError } from "../errors.js";
+import { loadRegisteredExport } from "../runtime/module-registry.js";
+import type { WorkDefinition } from "../protocol.js";
 
 export type MetricMode = "min" | "max";
 

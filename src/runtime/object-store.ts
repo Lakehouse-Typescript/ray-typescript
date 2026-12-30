@@ -5,8 +5,8 @@ import { randomUUID } from "node:crypto";
 import {
   fromWireError, GetTimeoutError, InvalidArgumentError, ObjectNotFoundError,
   toWireError, UnavailableError, TaskCancelledError,
-} from "./errors.js";
-import type { WireError } from "./errors.js";
+} from "../errors.js";
+import type { WireError } from "../errors.js";
 
 interface Resident {
   state: "ready";

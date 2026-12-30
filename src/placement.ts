@@ -1,5 +1,5 @@
 import { InvalidArgumentError } from "./errors.js";
-import { adjust, fits } from "./resources.js";
+import { adjust, fits } from "./runtime/resources.js";
 import type { PlacementGroupOptions, PlacementStrategy, Resources } from "./protocol.js";
 
 export function validatePlacement(bundles: Resources[], options: PlacementGroupOptions): void {

@@ -1,11 +1,11 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
-import type { WorkerConnection } from "./context.js";
-import { InvalidArgumentError, toWireError, WorkerCrashedError } from "./errors.js";
+import type { WorkerConnection } from "../context.js";
+import { InvalidArgumentError, toWireError, WorkerCrashedError } from "../errors.js";
 import type {
   ActorCreation, ActorInvocation, ExecutionResult, TaskInvocation,
-} from "./protocol.js";
+} from "../protocol.js";
 
 // The driver may run from stdin or --eval. Both worker entry points are files.
 function fileWorkerOptions() {
@@ -20,10 +20,10 @@ export type ModuleMap = Record<string, string | URL>;
 
 export function normalizeModules(modules: ModuleMap = {}): Record<string, string> {
   const result: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
-    __ray_data: new URL("./data-ops.js", import.meta.url).href,
-    __ray_serve: new URL("./serve-replica.js", import.meta.url).href,
-    __ray_train: new URL("./train-worker.js", import.meta.url).href,
-    __ray_tune: new URL("./tune-worker.js", import.meta.url).href,
+    __ray_data: new URL("../workers/data-ops.js", import.meta.url).href,
+    __ray_serve: new URL("../workers/serve-replica.js", import.meta.url).href,
+    __ray_train: new URL("../workers/train-worker.js", import.meta.url).href,
+    __ray_tune: new URL("../workers/tune-worker.js", import.meta.url).href,
   });
   for (const [name, location] of Object.entries(modules)) {
     if (!/^[a-zA-Z0-9_.-]+$/.test(name) || name.startsWith("__ray_") || ["__proto__", "constructor", "prototype"].includes(name)) {
@@ -57,7 +57,7 @@ class ActorProcess {
 
   constructor(modules: Record<string, string>, creation: ActorCreation, connection?: WorkerConnection) {
     this.ready = new Promise((resolveReady) => { this.resolveReady = resolveReady; });
-    this.worker = new Worker(new URL("./worker.js", import.meta.url), {
+    this.worker = new Worker(new URL("../workers/worker.js", import.meta.url), {
       ...fileWorkerOptions(),
       workerData: { mode: "actor", modules, creation, connection },
     });
@@ -123,7 +123,7 @@ export class ExecutionNode implements Executor {
     if (this.tasks.has(invocation.id)) return crashed("Task is already running");
     let worker: Worker;
     try {
-      worker = new Worker(new URL("./worker.js", import.meta.url), {
+      worker = new Worker(new URL("../workers/worker.js", import.meta.url), {
         ...fileWorkerOptions(),
         workerData: { mode: "task", modules: this.modules, invocation, connection: this.connection },
       });

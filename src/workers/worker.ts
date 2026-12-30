@@ -1,11 +1,11 @@
 import { parentPort, workerData } from "node:worker_threads";
-import { decode, prepareValue } from "./codec.js";
-import { flushWorkerRuntime } from "./client.js";
-import { getRuntimeContext, setWorkerConnection, withRuntimeContext } from "./context.js";
-import type { WorkerConnection } from "./context.js";
-import { InvalidArgumentError, toWireError } from "./errors.js";
-import { loadRegisteredExport, setWorkerModules } from "./module-registry.js";
-import type { ActorCreation, ActorInvocation, ExecutionResult, TaskInvocation } from "./protocol.js";
+import { decode, prepareValue } from "../codec.js";
+import { flushWorkerRuntime } from "../client.js";
+import { getRuntimeContext, setWorkerConnection, withRuntimeContext } from "../context.js";
+import type { WorkerConnection } from "../context.js";
+import { InvalidArgumentError, toWireError } from "../errors.js";
+import { loadRegisteredExport, setWorkerModules } from "../runtime/module-registry.js";
+import type { ActorCreation, ActorInvocation, ExecutionResult, TaskInvocation } from "../protocol.js";
 
 type WorkerInput =
   | { mode: "task"; modules: Record<string, string>; invocation: TaskInvocation }

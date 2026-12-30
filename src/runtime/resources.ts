@@ -1,6 +1,6 @@
 import { availableParallelism } from "node:os";
-import { InvalidArgumentError } from "./errors.js";
-import type { ActorOptions, ResourceOptions, Resources, TaskOptions } from "./protocol.js";
+import { InvalidArgumentError } from "../errors.js";
+import type { ActorOptions, ResourceOptions, Resources, TaskOptions } from "../protocol.js";
 
 function amount(value: number, name: string): number {
   if (!Number.isFinite(value) || value < 0) throw new InvalidArgumentError(`${name} must be finite and nonnegative`);

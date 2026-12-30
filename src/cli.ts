@@ -5,7 +5,7 @@ import { dirname, resolve } from "node:path";
 import { startHead, startWorker } from "./cluster.js";
 import { RayRuntime } from "./client.js";
 import { InvalidArgumentError } from "./errors.js";
-import type { ModuleMap } from "./execution-node.js";
+import type { ModuleMap } from "./runtime/execution-node.js";
 import type { Resources } from "./protocol.js";
 
 const invokedName = process.argv[1]?.split(/[\\/]/).pop();

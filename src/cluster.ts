@@ -1,10 +1,10 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { Coordinator } from "./coordinator.js";
 import { RayRuntime } from "./client.js";
-import { ExecutionNode } from "./execution-node.js";
-import type { ModuleMap } from "./execution-node.js";
+import { ExecutionNode } from "./runtime/execution-node.js";
+import type { ModuleMap } from "./runtime/execution-node.js";
 import { InvalidArgumentError, NodeLostError } from "./errors.js";
-import { nodeResources } from "./resources.js";
+import { nodeResources } from "./runtime/resources.js";
 import { checkListenToken, isLoopback, normalizeAddress, remoteDispatch, RpcServer } from "./rpc.js";
 import type { ResourceOptions, RpcDispatch, RpcMethod, RpcParams, RpcResult } from "./protocol.js";
 

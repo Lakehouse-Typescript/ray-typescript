@@ -3,9 +3,9 @@ import type { RayRuntime } from "./client.js";
 import type { ObjectRef } from "./object-ref.js";
 import type { TaskOptions } from "./protocol.js";
 import { InvalidArgumentError } from "./errors.js";
-import type { AshaOptions, MetricMode, TrialController, TrialResult } from "./tune-worker.js";
+import type { AshaOptions, MetricMode, TrialController, TrialResult } from "./workers/tune-worker.js";
 
-export type { AshaOptions, MetricMode, TrialContext, TrialResult } from "./tune-worker.js";
+export type { AshaOptions, MetricMode, TrialContext, TrialResult } from "./workers/tune-worker.js";
 
 export type Domain = (
   | { kind: "choice" | "grid"; values: unknown[] }

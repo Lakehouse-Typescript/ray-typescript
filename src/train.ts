@@ -4,10 +4,10 @@ import { deserialize } from "node:v8";
 import type { PlacementGroup, RayRuntime } from "./client.js";
 import type { ActorOptions, PlacementStrategy, TaskOptions } from "./protocol.js";
 import { InvalidArgumentError } from "./errors.js";
-import { requiredResources } from "./resources.js";
-import type { TrainingReporter, TrainingSnapshot } from "./train-worker.js";
+import { requiredResources } from "./runtime/resources.js";
+import type { TrainingReporter, TrainingSnapshot } from "./workers/train-worker.js";
 
-export type { TrainingContext, TrainingReport, TrainingSnapshot } from "./train-worker.js";
+export type { TrainingContext, TrainingReport, TrainingSnapshot } from "./workers/train-worker.js";
 
 export interface ScalingConfig {
   numWorkers: number;

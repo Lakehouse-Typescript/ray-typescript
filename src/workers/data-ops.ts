@@ -1,12 +1,12 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { InvalidArgumentError } from "./errors.js";
-import { loadRegisteredExport } from "./module-registry.js";
-import { numpyRows, type NumpyBatch } from "./numpy.js";
-import type { ParquetColumn } from "./parquet-schema.js";
-import type { WorkDefinition } from "./protocol.js";
+import { InvalidArgumentError } from "../errors.js";
+import { loadRegisteredExport } from "../runtime/module-registry.js";
+import { numpyRows, type NumpyBatch } from "../numpy.js";
+import type { ParquetColumn } from "../parquet-schema.js";
+import type { WorkDefinition } from "../protocol.js";
 
-export { parquetBlockSummary } from "./parquet-schema.js";
+export { parquetBlockSummary } from "../parquet-schema.js";
 
 export type DataStep =
   | { kind: "map" | "filter" | "flatMap"; definition: WorkDefinition }
@@ -350,7 +350,7 @@ export async function readCsvBlock(path: string): Promise<Record<string, string>
 }
 
 export async function readParquetBlock(path: string, columns?: string[]): Promise<Record<string, unknown>[]> {
-  const { readBlock } = await import("./parquet-io.js");
+  const { readBlock } = await import("../parquet-io.js");
   return readBlock(path, columns);
 }
 
@@ -367,7 +367,7 @@ function stagedPath(path: string, writeId: string): string {
 export async function writeParquetBlock(
   rows: Record<string, unknown>[], path: string, columns: ParquetColumn[], writeId: string,
 ): Promise<void> {
-  const { encodeBlock } = await import("./parquet-write.js");
+  const { encodeBlock } = await import("../parquet-write.js");
   await mkdir(dirname(path), { recursive: true });
   await writeFile(stagedPath(path, writeId), encodeBlock(rows, columns));
 }

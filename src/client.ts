@@ -4,8 +4,8 @@ import { decode, prepareValue } from "./codec.js";
 import { getRuntimeContext, getWorkerConnection } from "./context.js";
 import { ObjectRef } from "./object-ref.js";
 import { InvalidArgumentError, UnavailableError } from "./errors.js";
-import { validateTimeout } from "./object-store.js";
-import { validateActorOptions, validateTaskOptions } from "./resources.js";
+import { validateTimeout } from "./runtime/object-store.js";
+import { validateActorOptions, validateTaskOptions } from "./runtime/resources.js";
 import { validatePlacement } from "./placement.js";
 import { remoteDispatch } from "./rpc.js";
 import type {

@@ -1,4 +1,4 @@
-import type { TaskOptions } from "./protocol.js";
+import type { TaskOptions } from "../protocol.js";
 
 interface Entry<T> {
   task: T;

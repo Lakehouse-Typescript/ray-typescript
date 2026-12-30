@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startHead, startWorker, init } from "../dist/index.js";
 import { fromItems } from "../dist/data.js";
-import { aggregateBlock, aggregateBlocks, mergeGroups, orderedTotals } from "../dist/data-ops.js";
+import { aggregateBlock, aggregateBlocks, mergeGroups, orderedTotals } from "../dist/workers/data-ops.js";
 
 const metrics = {
   rows: { op: "count" }, total: { op: "sum", column: "x" },

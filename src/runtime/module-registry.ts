@@ -1,5 +1,5 @@
-import { InvalidArgumentError } from "./errors.js";
-import type { WorkDefinition } from "./protocol.js";
+import { InvalidArgumentError } from "../errors.js";
+import type { WorkDefinition } from "../protocol.js";
 
 let modules: Record<string, string> = {};
 

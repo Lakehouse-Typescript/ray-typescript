@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { getEventListeners } from "node:events";
 import { test } from "node:test";
 import { Coordinator } from "../dist/coordinator.js";
-import { ObjectStore } from "../dist/object-store.js";
+import { ObjectStore } from "../dist/runtime/object-store.js";
 import {
   GetTimeoutError, InvalidArgumentError, ObjectNotFoundError,
   TaskCancelledError, TaskExecutionError, UnavailableError,

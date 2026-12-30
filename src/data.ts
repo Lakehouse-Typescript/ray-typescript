@@ -2,12 +2,12 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { RayRuntime } from "./client.js";
 import type { ObjectRef } from "./object-ref.js";
-import type { Aggregate, DataStep } from "./data-ops.js";
+import type { Aggregate, DataStep } from "./workers/data-ops.js";
 import { InvalidArgumentError } from "./errors.js";
 import { numpyBlocks, numpyBatches, packRows, type NumpyBatch, type NumpyRow, type NumpyView } from "./numpy.js";
 import { parquetColumns, type BasicType, type ParquetBlockSummary } from "./parquet-schema.js";
 
-export type { Aggregate } from "./data-ops.js";
+export type { Aggregate } from "./workers/data-ops.js";
 export type { NumpyBatch, NumpyRow, NumpyView } from "./numpy.js";
 
 type Step = DataStep

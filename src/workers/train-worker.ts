@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { serialize } from "node:v8";
-import { getRuntime } from "./client.js";
-import { InvalidArgumentError } from "./errors.js";
-import { loadRegisteredExport } from "./module-registry.js";
-import type { WorkDefinition } from "./protocol.js";
+import { getRuntime } from "../client.js";
+import { InvalidArgumentError } from "../errors.js";
+import { loadRegisteredExport } from "../runtime/module-registry.js";
+import type { WorkDefinition } from "../protocol.js";
 
 export interface TrainingReport {
   rank: number;
