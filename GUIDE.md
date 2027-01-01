@@ -9,7 +9,7 @@ The installed command is `ray`. Its aliases are `ray-ts` and `ray-typescript`.
 A top-level object reference is resolved before the task runs. References inside arrays, maps, sets, and objects remain references. Values are snapshotted when submitted and use Node's V8 serialization format.
 
 `ray.get` accepts one reference or an array. A batch preserves input order and
-repeated references. If one result fails, the batch rejects and the other tasks
+repeated references. On the first error, the batch rejects while the other tasks
 keep running. The optional `timeoutMs` limits how long the batch waits.
 
 `ray.wait` takes unique references and returns `ready` and `remaining` in input
@@ -60,7 +60,7 @@ try {
 
 Actors keep state in a dedicated worker. Methods run in submission order by default. Set `maxConcurrency` to allow asynchronous methods to overlap in the same worker.
 
-If an argument fails or is cancelled, that call fails before the method runs.
+An argument error or cancellation ends that call before the method runs.
 Later calls continue in order as soon as their own arguments are ready.
 
 ```ts
@@ -78,7 +78,7 @@ await sameCounter.$kill();
 
 Named actors are scoped by namespace. Owned actors live for their creating session. Set `lifetime: "detached"` to keep a named actor available after its creating session closes. A restarted actor runs its constructor again. Use checkpoints in application state when restoration is needed.
 
-Use `nodeId` to pin a task or actor to one node. Work can wait for a node to register for the first time. When the head detects that a registered node was lost, pinned tasks fail with `NODE_LOST` and pinned actor calls fail with `ACTOR_DIED`, even with unlimited retries. A replacement with the same ID accepts fresh work. Set `softNodeAffinity: true` to allow placement on another eligible node.
+Use `nodeId` to pin a task or actor to one node. Work can wait for a node to register for the first time. When the head detects that a registered node was lost, pinned tasks report `NODE_LOST` and pinned actor calls report `ACTOR_DIED`, even with unlimited retries. A replacement with the same ID accepts fresh work. Set `softNodeAffinity: true` to allow placement on another eligible node.
 
 ## Placement groups
 
