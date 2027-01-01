@@ -16,7 +16,8 @@ function fileWorkerOptions() {
   return { execArgv };
 }
 
-export type ModuleMap = Record<string, string | URL>;
+/** Use the same module names for worker registration and typed task lookup. */
+export type ModuleMap<Modules extends object = Record<string, unknown>> = Record<keyof Modules & string, string | URL>;
 
 export function normalizeModules(modules: ModuleMap = {}): Record<string, string> {
   const result: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {

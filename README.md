@@ -2,7 +2,7 @@
 
 Run tasks in parallel on Node.js workers. An actor can keep a running count across calls. The same worker modules run locally or on a cluster that uses the Ray TypeScript protocol.
 
-Node.js 22.15+ · [`ray-typescript` on npm](https://www.npmjs.com/package/ray-typescript) · [Quick start](#quick-start) · [CLI](#command-line) · [Features](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/FEATURES.md) · [Tasks, actors and clusters](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
+Node.js 22.15+ · [`ray-typescript` on npm](https://www.npmjs.com/package/ray-typescript) · [Quick start](#quick-start) · [Install from source](#install-from-source) · [CLI](#command-line) · [Features](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/FEATURES.md) · [Tasks, actors and clusters](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
 
 <a id="getting-started"></a>
 
@@ -25,12 +25,12 @@ export function square(value: number): number {
 Next to it, create `square.mts`. It starts a local runtime with two CPU slots and submits both tasks before waiting for either result.
 
 ```ts
-import { init } from "ray-typescript";
+import { init, type ModuleMap } from "ray-typescript";
 
 type Workers = { demo: typeof import("./workloads.mts") };
 const ray = await init({
   numCpus: 2,
-  modules: { demo: new URL("./workloads.mts", import.meta.url) },
+  modules: { demo: new URL("./workloads.mts", import.meta.url) } satisfies ModuleMap<Workers>,
 });
 
 try {
@@ -63,3 +63,15 @@ Use `npx ray --help` for options and `npx ray --version` to check the installed 
 Use `head` to start a cluster and set `--num-cpus` to the number of worker slots you want to try. The [CSV example](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs/blob/main/docs/guides/independent-packages.md#check-csv-data) reads multiline records and keeps large identifiers intact.
 
 [Actors](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/GUIDE.md#actors) · [Placement groups](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/GUIDE.md#placement-groups) · [Cluster deployment](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/GUIDE.md#cluster-deployment) · [Data](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/GUIDE.md#data) · [Serve](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/GUIDE.md#serve) · [Train](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/GUIDE.md#train) · [Tune](https://github.com/Lakehouse-Typescript/ray-typescript/blob/main/GUIDE.md#tune)
+
+## Install from source
+
+From the repository root, install this checkout in a temporary project. The last command prints the version of the installed `ray` CLI.
+
+```sh
+npm install
+app=$(mktemp -d)
+npm pack --silent --pack-destination "$app"
+npm --prefix "$app" install "$app"/*.tgz
+"$app/node_modules/.bin/ray" --version
+```

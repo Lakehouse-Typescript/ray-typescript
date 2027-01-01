@@ -1,17 +1,18 @@
-import { init } from "ray-typescript";
+import { init, type ModuleMap } from "ray-typescript";
 import { fromItems } from "ray-typescript/data";
 import { Serve } from "ray-typescript/serve";
 import { Trainer } from "ray-typescript/train";
 import { gridSearch, Tuner } from "ray-typescript/tune";
-import type { Counter, Row, square } from "./workloads.js";
+import type { Counter, Row } from "./workloads.js";
 
+type Workers = { demo: typeof import("./workloads.js") };
 const ray = await init({
   numCpus: 2,
-  modules: { demo: new URL("./workloads.js", import.meta.url) },
+  modules: { demo: new URL("./workloads.js", import.meta.url) } satisfies ModuleMap<Workers>,
 });
 
 try {
-  const squareTask = ray.task<typeof square>("demo", "square");
+  const squareTask = ray.tasks<Workers>()("demo", "square");
   console.log("Square", await ray.get(squareTask.remote(7)));
 
   const counter = ray.actor<typeof Counter>("demo", "Counter").remote(10);
