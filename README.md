@@ -58,7 +58,7 @@ From a source checkout, run `npm ci` and `npm run demo`. The [sample workloads](
 
 ## Command line
 
-Use `npx ray --help` for options and `npx ray --version` to check the installed version.
+Run `npx ray --help` to see available options. Run `npx ray --version` to check the installed version.
 
 Use `head` to start a cluster and set `--num-cpus` to the number of worker slots you want to try. The [CSV example](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs/blob/main/docs/guides/independent-packages.md#check-csv-data) reads multiline records and keeps large identifiers intact.
 
@@ -66,7 +66,18 @@ Use `head` to start a cluster and set `--num-cpus` to the number of worker slots
 
 ## Install from source
 
-From the repository root, install this checkout in a temporary project. The last command prints the version of the installed `ray` CLI.
+### Run the local CLI
+
+After `npm install` and `npm run build` in the repository root, use these commands to see the options and version for `ray`.
+
+```sh
+npm run --silent cli -- --help
+npm run --silent cli -- --version
+```
+
+### Test the npm archive
+
+Pack the checkout and install the archive in a temporary project. The final command prints the version of `ray` from that project.
 
 ```sh
 npm install

@@ -1,6 +1,6 @@
 # Ray TypeScript — Tasks, actors and clusters
 
-[Project and setup](README.md)
+[Project overview](README.md) · [Quick start](README.md#quick-start) · [CLI](README.md#command-line) · [Features](FEATURES.md)
 
 The installed command is `ray`. Its aliases are `ray-ts` and `ray-typescript`.
 
@@ -356,7 +356,7 @@ runtime to close.
 
 Import `isRayError` from `ray-typescript` or `ray-typescript/errors`.
 `isRayError(error, 'GET_TIMEOUT')` narrows `error.code` to `'GET_TIMEOUT'`.
-Pass several values to match any of them, or just `error` to match the class.
+Pass `error` alone to match the class. Pass several values to match any one of them.
 
 ## Development
 

@@ -28,7 +28,7 @@ are listed in a JSON object mapping module names to paths relative to the manife
 
 Options:
   -h, --help  Show this help
-  --version   Print the version
+  --version   Print the installed version
 
 Example:
   ${cliName} head --host 127.0.0.1 --port 6379 --num-cpus 2`;

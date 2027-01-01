@@ -1,3 +1,5 @@
+// Run `npm run demo` from the repository root.
+
 import { init, type ModuleMap } from "ray-typescript";
 import { fromItems } from "ray-typescript/data";
 import { Serve } from "ray-typescript/serve";
