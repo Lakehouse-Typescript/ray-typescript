@@ -45,23 +45,28 @@
     },
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "module-sync": "./dist/index.js"
     },
     "./data": {
       "types": "./dist/data.d.ts",
-      "import": "./dist/data.js"
+      "import": "./dist/data.js",
+      "module-sync": "./dist/data.js"
     },
     "./serve": {
       "types": "./dist/serve.d.ts",
-      "import": "./dist/serve.js"
+      "import": "./dist/serve.js",
+      "module-sync": "./dist/serve.js"
     },
     "./train": {
       "types": "./dist/train.d.ts",
-      "import": "./dist/train.js"
+      "import": "./dist/train.js",
+      "module-sync": "./dist/train.js"
     },
     "./tune": {
       "types": "./dist/tune.d.ts",
-      "import": "./dist/tune.js"
+      "import": "./dist/tune.js",
+      "module-sync": "./dist/tune.js"
     },
     "./package.json": "./package.json"
   },
