@@ -1,4 +1,4 @@
-# Ray TypeScript
+# Ray TypeScript - Run tasks and stateful actors across Node.js workers
 
 Run tasks in parallel on Node.js workers. An actor can keep a running count across calls. The same worker modules run locally or on a cluster that uses the Ray TypeScript protocol.
 

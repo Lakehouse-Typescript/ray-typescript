@@ -1,7 +1,7 @@
 import { open } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { readParquet, readParquetLayout, type RangeFile } from "parquet-typescript";
-import { variantDecode, variantValue } from "parquet-typescript/internal";
+import { decodeVariant, variantBytes } from "parquet-typescript/variant";
 
 type Row = Record<string, unknown>;
 
@@ -61,7 +61,7 @@ async function decode(file: RangeFile | Uint8Array, columns?: string[]): Promise
     } else if (logical?.type === "JSON" || converted === "JSON") {
       convert = value => JSON.parse(String(value));
     } else if (logical?.type === "VARIANT") {
-      convert = value => variantDecode.decodeVariant(variantValue.variantBytes(value));
+      convert = value => decodeVariant(variantBytes(value));
     } else continue;
     for (const row of rows) if (Object.hasOwn(row, name) && row[name] != null) row[name] = convert(row[name]);
   }

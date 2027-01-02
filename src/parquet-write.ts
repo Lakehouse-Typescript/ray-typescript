@@ -1,8 +1,10 @@
-import { parquetWrite, variantEncode, type parquetTypes } from "parquet-typescript/internal";
+import type { SchemaElement } from "parquet-typescript/format";
+import { encodeVariant } from "parquet-typescript/variant";
+import { encodeParquetColumns } from "parquet-typescript/write";
 import { InvalidArgumentError } from "./errors.js";
 import type { BasicType, ParquetColumn } from "./parquet-schema.js";
 
-type Element = parquetTypes.SchemaElement;
+type Element = SchemaElement;
 
 // Physical annotations keep JSON and half-precision values recognizable to other Parquet readers.
 function schema({ name, type, nullable }: ParquetColumn): Element[] {
@@ -84,7 +86,7 @@ function encode(value: unknown, type: BasicType, name: string): unknown {
         return Buffer.from(value.replaceAll("-", ""), "hex");
       }
       break;
-    case "VARIANT": return variantEncode.encodeVariant(value as Parameters<typeof variantEncode.encodeVariant>[0]);
+    case "VARIANT": return encodeVariant(value as Parameters<typeof encodeVariant>[0]);
     case "FILE":
       if (typeof value === "object") {
         return Object.fromEntries(fileFields.map(([key, child]) =>
@@ -95,7 +97,7 @@ function encode(value: unknown, type: BasicType, name: string): unknown {
 }
 
 export function encodeBlock(rows: Record<string, unknown>[], columns: ParquetColumn[]): Uint8Array {
-  return parquetWrite.encodeParquetColumns({
+  return encodeParquetColumns({
     schema: [{ name: "table", num_children: columns.length }, ...columns.flatMap(schema).map((element, i) => ({ ...element, field_id: i + 1 }))],
     columns: columns.map(({ name, type }) => ({
       name, data: rows.map(row => encode(Object.hasOwn(row, name) ? row[name] : null, type, name)),
